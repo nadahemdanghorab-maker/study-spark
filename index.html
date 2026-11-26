@@ -32,6 +32,7 @@
   .drop.over{border-color:var(--purple); background:#f3edff;}
   .drop b{color:var(--purple);}
   input[type=text],input[type=password]{width:100%; padding:11px 14px; border:1.5px solid #ddd3f0; border-radius:12px; font-size:14px; margin-top:6px;}
+  select{padding:8px 10px; border:1.5px solid #ddd3f0; border-radius:10px; font-size:13px; background:#fff; color:var(--ink); max-width:100%;}
   .row{display:flex; gap:10px; flex-wrap:wrap; align-items:center;}
   .muted{color:var(--soft); font-size:12.5px; line-height:1.5;}
   .lesson-item{display:flex; justify-content:space-between; align-items:center; gap:10px;
@@ -62,6 +63,7 @@
   .progress{height:8px; background:#eee6fb; border-radius:99px; overflow:hidden; margin-bottom:14px;}
   .progress > div{height:100%; background:linear-gradient(90deg,var(--pink),var(--purple)); width:0; transition:width .3s;}
   .hidden{display:none !important;}
+  .voice-note{font-size:11.5px; color:var(--amber); margin-top:6px; min-height:14px;}
 
   /* character animations */
   @keyframes bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-5px)}}
@@ -78,7 +80,7 @@
   .expr.sad .mouth-sad{display:inline;}
   .expr.talk .mouth-o{display:inline;}
   .sad .brow-l{transform:rotate(14deg);} .sad .brow-r{transform:rotate(-14deg);}
-  .toggle{display:flex; align-items:center; gap:8px; font-size:13.5px; color:var(--soft); cursor:pointer;}
+  .voice-row{display:flex; align-items:center; gap:6px; font-size:13px; color:var(--soft); margin-top:6px; justify-content:center;}
   .spin{display:inline-block; width:16px; height:16px; border:3px solid #e5dcf5; border-top-color:var(--purple);
         border-radius:50%; animation:rot 1s linear infinite; vertical-align:-3px;}
   @keyframes rot{to{transform:rotate(360deg)}}
@@ -125,13 +127,28 @@
   <section id="settings" class="hidden">
     <div class="card">
       <h2>⚙ Gemini API key</h2>
-      <p class="muted">Free key, no card: open <b>aistudio.google.com</b> → sign in with Google → <b>Get API key</b> → paste it here once. It is stored only in this browser, never in the app code.</p>
+      <p class="muted">Free key, no card: open <b>aistudio.google.com</b> → sign in with Google → <b>Get API key</b> → paste it here once. It is stored only in this browser, never in the app code. The same free key powers lesson generation <b>and Lulu's natural voice</b>.</p>
       <input type="password" id="keyInput" placeholder="AIza…" autocomplete="off">
       <div class="row" style="margin-top:12px;">
         <button class="btn btn-mint" id="saveKey">Save key</button>
         <button class="btn btn-ghost" id="backHome1">Back</button>
       </div>
       <p class="muted" id="keyStatus" style="margin-top:10px;"></p>
+    </div>
+    <div class="card">
+      <h2>🎙 Lulu's voice</h2>
+      <p class="muted">Pick the voice used for the natural (Gemini) voice mode. Generated lines are saved on this device, so each line only uses your free quota once.</p>
+      <div class="row" style="margin-top:10px;">
+        <select id="voicePick">
+          <option value="Sulafat">Sulafat — warm</option>
+          <option value="Leda">Leda — youthful</option>
+          <option value="Aoede">Aoede — breezy</option>
+          <option value="Laomedeia">Laomedeia — upbeat</option>
+          <option value="Kore">Kore — firm</option>
+        </select>
+        <button class="btn btn-ghost" id="voiceTest" style="padding:8px 14px; font-size:13px;">▶ Test voice</button>
+      </div>
+      <p class="muted" id="voiceStatus" style="margin-top:8px;"></p>
     </div>
   </section>
 
@@ -176,7 +193,15 @@
             <line x1="80" y1="159" x2="92" y2="159" stroke="#cdbcf5" stroke-width="2"/>
           </g>
         </svg>
-        <label class="toggle"><input type="checkbox" id="voiceToggle" checked> 🔊 voice</label>
+        <div class="voice-row">
+          🔊
+          <select id="voiceMode">
+            <option value="gemini">Natural (Gemini)</option>
+            <option value="basic">Basic (device)</option>
+            <option value="off">Off</option>
+          </select>
+        </div>
+        <div class="voice-note" id="voiceNote"></div>
       </div>
       <div style="flex:1; min-width:0;">
         <div class="bubble" id="bubble">…</div>
@@ -197,18 +222,25 @@
 
 <script>
 "use strict";
-/* ================= Study Spark prototype =================
+/* ================= Study Spark =================
    Upload lecture -> Gemini builds a lesson JSON -> Lulu teaches it.
-   Key lives only in localStorage. Voice = browser speechSynthesis (free).
-===========================================================*/
+   Voice: Gemini TTS (natural) when a key is set, device voice as fallback.
+   TTS audio is cached per line on this device (IndexedDB).
+   Key lives only in localStorage. 
+=================================================*/
 
 const MODELS = ["gemini-3.8-flash","gemini-3.6-flash","gemini-3.5-flash-lite"];
+const TTS_MODEL = "gemini-3.8-flash-tts";
 const $ = id => document.getElementById(id);
 const store = {
   get lessons(){ try{ return JSON.parse(localStorage.getItem("ss.lessons")||"[]"); }catch(e){ return []; } },
   set lessons(v){ localStorage.setItem("ss.lessons", JSON.stringify(v)); },
   get key(){ return localStorage.getItem("ss.key")||""; },
-  set key(v){ localStorage.setItem("ss.key", v); }
+  set key(v){ localStorage.setItem("ss.key", v); },
+  get ttsVoice(){ return localStorage.getItem("ss.ttsVoice")||"Sulafat"; },
+  set ttsVoice(v){ localStorage.setItem("ss.ttsVoice", v); },
+  get voiceMode(){ return localStorage.getItem("ss.voiceMode")||"gemini"; },
+  set voiceMode(v){ localStorage.setItem("ss.voiceMode", v); }
 };
 
 const SYS = `You are Lulu, a warm, funny young tutor for a physiotherapy student.
@@ -264,22 +296,156 @@ function setTalking(on){
   if(on) setExpr("talk"); else if($("charSvg").classList.contains("talk")) setExpr("neutral");
 }
 
-/* ---------- voice (browser speechSynthesis, free) ---------- */
-let voice=null;
-function pickVoice(){
+/* ---------- TTS audio cache (IndexedDB, per device) ---------- */
+const ttsCache = (()=>{
+  let dbp=null;
+  function db(){
+    if(dbp) return dbp;
+    dbp=new Promise((res,rej)=>{
+      if(!("indexedDB" in window)) return rej(new Error("no idb"));
+      const rq=indexedDB.open("ss-tts",1);
+      rq.onupgradeneeded=()=>rq.result.createObjectStore("audio");
+      rq.onsuccess=()=>res(rq.result);
+      rq.onerror=()=>rej(rq.error);
+    });
+    return dbp;
+  }
+  async function key(text){
+    const raw=store.ttsVoice+"|"+text;
+    if(crypto.subtle){
+      const buf=await crypto.subtle.digest("SHA-1", new TextEncoder().encode(raw));
+      return [...new Uint8Array(buf)].map(b=>b.toString(16).padStart(2,"0")).join("");
+    }
+    let h=0; for(let i=0;i<raw.length;i++){ h=(h*31+raw.charCodeAt(i))>>>0; } return "h"+h;
+  }
+  return {
+    async get(text){
+      try{ const d=await db(), k=await key(text);
+        return await new Promise(res=>{ const t=d.transaction("audio").objectStore("audio").get(k); t.onsuccess=()=>res(t.result||null); t.onerror=()=>res(null); });
+      }catch(e){ return null; }
+    },
+    async put(text,b64){
+      try{ const d=await db(), k=await key(text);
+        await new Promise(res=>{ const t=d.transaction("audio","readwrite").objectStore("audio").put(b64,k); t.onsuccess=t.onerror=()=>res(); });
+      }catch(e){}
+    },
+    _key: key
+  };
+})();
+
+/* ---------- voice engines ---------- */
+let basicVoice=null;
+function pickBasicVoice(){
   const vs=speechSynthesis.getVoices().filter(v=>v.lang.startsWith("en"));
-  voice = vs.find(v=>/female|samantha|zira|google us english/i.test(v.name)) || vs[0] || null;
+  basicVoice = vs.find(v=>/female|samantha|zira|google us english/i.test(v.name)) || vs[0] || null;
 }
-if("speechSynthesis" in window){ pickVoice(); speechSynthesis.onvoiceschanged=pickVoice; }
-function say(text, done){
-  if(!$("voiceToggle").checked || !("speechSynthesis" in window)){ setTalking(true); setTimeout(()=>{setTalking(false); done&&done();}, Math.min(6000, 900+text.length*28)); return; }
+if("speechSynthesis" in window){ pickBasicVoice(); speechSynthesis.onvoiceschanged=pickBasicVoice; }
+
+let currentAudio=null;
+function stopSpeaking(){
+  if("speechSynthesis" in window) speechSynthesis.cancel();
+  if(currentAudio){ try{ currentAudio.pause(); }catch(e){} currentAudio=null; }
+  setTalking(false);
+}
+
+function sayBasic(text, done){
+  if(!("speechSynthesis" in window)){ setTalking(true); setTimeout(()=>{setTalking(false); done&&done();}, Math.min(6000, 900+text.length*28)); return; }
   speechSynthesis.cancel();
   const u=new SpeechSynthesisUtterance(text);
-  if(voice) u.voice=voice; u.rate=1.02; u.pitch=1.15;
+  if(basicVoice) u.voice=basicVoice; u.rate=1.02; u.pitch=1.15;
   u.onstart=()=>setTalking(true);
   u.onend=()=>{ setTalking(false); done&&done(); };
   u.onerror=()=>{ setTalking(false); done&&done(); };
   speechSynthesis.speak(u);
+}
+
+function extractAudioB64(data){
+  // Interactions API REST shapes, checked generously since we cannot live-test here.
+  if(!data) return null;
+  if(data.output_audio && data.output_audio.data) return data.output_audio.data;
+  if(data.outputAudio && data.outputAudio.data) return data.outputAudio.data;
+  if(data.interaction) return extractAudioB64(data.interaction);
+  const pools=[];
+  if(Array.isArray(data.steps)) pools.push(...data.steps);
+  if(Array.isArray(data.outputs)) pools.push(...data.outputs);
+  if(Array.isArray(data.candidates)) pools.push(...data.candidates.map(c=>c.content));
+  for(const step of pools){
+    const parts=(step && (step.content||step.contents||step.parts))||[];
+    const arr=Array.isArray(parts)?parts:[parts];
+    for(const p of arr){
+      if(p && p.data && typeof p.data==="string" && p.data.length>500) return p.data;
+      if(p && p.inline_data && p.inline_data.data) return p.inline_data.data;
+      if(p && p.inlineData && p.inlineData.data) return p.inlineData.data;
+      for(const sub of (p && Array.isArray(p.content)?p.content:[])){
+        if(sub && sub.data && typeof sub.data==="string" && sub.data.length>500) return sub.data;
+      }
+    }
+  }
+  return null;
+}
+
+async function geminiTTS(text){
+  const key=store.key;
+  const res=await fetch("https://generativelanguage.googleapis.com/v1beta/interactions",{
+    method:"POST",
+    headers:{ "Content-Type":"application/json", "x-goog-api-key":key },
+    body:JSON.stringify({
+      model:TTS_MODEL,
+      input:[{ type:"user_input", content:[{ type:"text", text:text,
+        annotations:[{ type:"speech_metadata", style:"warm, cheerful young tutor, clear and friendly" }] }] }],
+      response_format:{ type:"audio" },
+      generation_config:{ speech_config:[{ voice:store.ttsVoice }] }
+    })
+  });
+  if(!res.ok) throw new Error("TTS HTTP "+res.status);
+  const data=await res.json();
+  const b64=extractAudioB64(data);
+  if(!b64) throw new Error("no audio in TTS response");
+  return b64;
+}
+
+let voiceNoteShown=false;
+function noteVoice(msg){ $("voiceNote").textContent=msg||""; }
+
+function playB64(b64, done){
+  const blob=new Blob([Uint8Array.from(atob(b64), c=>c.charCodeAt(0))], {type:"audio/wav"});
+  const url=URL.createObjectURL(blob);
+  const a=new Audio(url);
+  currentAudio=a;
+  a.onplay=()=>setTalking(true);
+  a.onended=()=>{ setTalking(false); URL.revokeObjectURL(url); currentAudio=null; done&&done(); };
+  a.onerror=()=>{ setTalking(false); URL.revokeObjectURL(url); currentAudio=null; done&&done(); };
+  a.play().catch(()=>{ setTalking(false); done&&done(); });
+}
+
+async function sayGemini(text, done){
+  setTalking(true); // mouth moves while generating too
+  try{
+    let b64=await ttsCache.get(text);
+    if(!b64){ b64=await geminiTTS(text); await ttsCache.put(text,b64); }
+    setTalking(false);
+    playB64(b64, done);
+  }catch(e){
+    setTalking(false);
+    if(!voiceNoteShown){ voiceNoteShown=true; noteVoice("natural voice unavailable now — using device voice"); }
+    sayBasic(text, done);
+  }
+}
+
+function say(text, done){
+  stopSpeaking();
+  const mode=store.voiceMode;
+  if(mode==="off"){ setTalking(true); setTimeout(()=>{setTalking(false); done&&done();}, Math.min(6000, 900+text.length*28)); return; }
+  if(mode==="gemini" && store.key){ sayGemini(text, done); return; }
+  sayBasic(text, done);
+}
+
+/* warm the cache for a section's other lines, in the background */
+function prefetchSection(s){
+  if(store.voiceMode!=="gemini" || !store.key) return;
+  [s.question.explainRight, s.question.explainWrong].forEach(async t=>{
+    try{ if(!(await ttsCache.get(t))) await ttsCache.put(t, await geminiTTS(t)); }catch(e){}
+  });
 }
 
 /* ---------- file reading ---------- */
@@ -298,7 +464,7 @@ async function extractText(file){
   return out;
 }
 
-/* ---------- Gemini ---------- */
+/* ---------- Gemini lesson generation ---------- */
 async function generateLesson(text){
   const key=store.key;
   if(!key) throw new Error("NO_KEY");
@@ -328,8 +494,8 @@ async function generateLesson(text){
 /* ---------- home wiring ---------- */
 function refreshKeyNote(){
   $("keyNote").innerHTML = store.key
-    ? "✅ Gemini key saved in this browser. Uploads will auto-generate lessons."
-    : "🔑 To auto-generate lessons you need a free Gemini key: tap <b>⚙ Key</b> above. (Demo works without it.)";
+    ? "✅ Gemini key saved in this browser. Uploads auto-generate lessons, and Lulu can use her natural voice."
+    : "🔑 To auto-generate lessons and hear Lulu's natural voice you need a free Gemini key: tap <b>⚙ Key</b> above. (Demo works without it.)";
 }
 function renderLibrary(){
   const ls=store.lessons, box=$("lessonList");
@@ -346,10 +512,19 @@ function renderLibrary(){
   });
 }
 $("demoBtn").onclick=()=>{ const ls=store.lessons; ls.push({...DEMO, ts:Date.now(), demo:true}); store.lessons=ls; startLesson(ls.length-1); };
-$("settingsBtn").onclick=()=>{ $("keyInput").value=store.key; show("settings"); };
+$("settingsBtn").onclick=()=>{ $("keyInput").value=store.key; $("voicePick").value=store.ttsVoice; show("settings"); };
 $("saveKey").onclick=()=>{ store.key=$("keyInput").value.trim(); $("keyStatus").textContent="Saved ✔ (only in this browser)"; refreshKeyNote(); };
+$("voicePick").onchange=()=>{ store.ttsVoice=$("voicePick").value; $("voiceStatus").textContent=""; };
+$("voiceTest").onclick=async ()=>{
+  const st=$("voiceStatus");
+  if(!store.key){ st.textContent="Add your key first, then test the natural voice."; return; }
+  st.textContent="Generating…";
+  const line="Hi! I'm Lulu, and I can't wait to study with you.";
+  await say(line, ()=>{ st.textContent= store.voiceMode==="gemini" ? "How did that sound?" : ""; });
+};
 $("backHome1").onclick=()=>show("home");
-$("backHome2").onclick=()=>{ speechSynthesis.cancel&&speechSynthesis.cancel(); renderLibrary(); show("home"); };
+$("backHome2").onclick=()=>{ stopSpeaking(); renderLibrary(); show("home"); };
+$("voiceMode").onchange=()=>{ store.voiceMode=$("voiceMode").value; voiceNoteShown=false; noteVoice(""); };
 
 const drop=$("drop"), fi=$("fileInput");
 drop.onclick=()=>fi.click();
@@ -392,12 +567,13 @@ function playSection(){
   const bubble=`${s.heading}: ${s.explanation}`;
   typeBubble(s.explanation, s.heading);
   say(bubble);
+  prefetchSection(s);
   buildQuiz(s);
 }
 function typeBubble(text, heading){
   const b=$("bubble");
   b.innerHTML=`<b style="color:var(--purple)"></b><span></span>`;
-  b.querySelector("b").textContent=heading+"\u2002\u2014\u2002";
+  b.querySelector("b").textContent=heading+" — ";
   const span=b.querySelector("span");
   let i=0;
   const t=setInterval(()=>{
@@ -440,6 +616,7 @@ $("finishBtn").onclick=()=>{
 };
 
 /* ---------- init ---------- */
+$("voiceMode").value=store.voiceMode;
 refreshKeyNote(); renderLibrary();
 </script>
 </body>
