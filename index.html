@@ -1,0 +1,446 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Study Spark - your lectures, taught back to you</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<style>
+  :root{
+    --bg:#fdf6ff; --card:#ffffff; --ink:#3b2d4a; --soft:#8a7aa0;
+    --pink:#ff6b9d; --purple:#8e6bf0; --mint:#37c9a0; --amber:#ffb020; --red:#ff5d5d;
+  }
+  *{box-sizing:border-box; margin:0; padding:0; font-family:'Segoe UI',system-ui,-apple-system,sans-serif;}
+  body{background:linear-gradient(160deg,#fdeaff 0%,#e8f4ff 55%,#eaffe9 100%); min-height:100vh; color:var(--ink);}
+  .wrap{max-width:760px; margin:0 auto; padding:20px 16px 60px;}
+  header{display:flex; align-items:center; gap:12px; padding:14px 0 22px;}
+  .logo{font-size:26px; font-weight:800; letter-spacing:.5px;}
+  .logo .spark{color:var(--pink);}
+  header .sub{color:var(--soft); font-size:13px;}
+  .card{background:var(--card); border-radius:20px; padding:20px; box-shadow:0 6px 24px rgba(142,107,240,.12); margin-bottom:16px;}
+  h2{font-size:18px; margin-bottom:10px;}
+  .btn{display:inline-block; border:none; cursor:pointer; font-weight:700; font-size:15px;
+       padding:12px 20px; border-radius:14px; transition:transform .08s;}
+  .btn:active{transform:scale(.96);}
+  .btn-pink{background:var(--pink); color:#fff;}
+  .btn-purple{background:var(--purple); color:#fff;}
+  .btn-ghost{background:#f1ecfa; color:var(--purple);}
+  .btn-mint{background:var(--mint); color:#fff;}
+  .btn:disabled{opacity:.5; cursor:default;}
+  .drop{border:2.5px dashed #cdbcf5; border-radius:18px; padding:26px; text-align:center; color:var(--soft);
+        cursor:pointer; background:#fbf8ff;}
+  .drop.over{border-color:var(--purple); background:#f3edff;}
+  .drop b{color:var(--purple);}
+  input[type=text],input[type=password]{width:100%; padding:11px 14px; border:1.5px solid #ddd3f0; border-radius:12px; font-size:14px; margin-top:6px;}
+  .row{display:flex; gap:10px; flex-wrap:wrap; align-items:center;}
+  .muted{color:var(--soft); font-size:12.5px; line-height:1.5;}
+  .lesson-item{display:flex; justify-content:space-between; align-items:center; gap:10px;
+               padding:12px 14px; border-radius:14px; background:#faf7ff; margin-bottom:8px; cursor:pointer;}
+  .lesson-item:hover{background:#f2ebff;}
+  .lesson-item .t{font-weight:700;}
+  .lesson-item .d{font-size:12px; color:var(--soft);}
+  .pill{font-size:11px; background:#eee; padding:3px 9px; border-radius:99px; color:var(--soft);}
+
+  /* ---- lesson stage ---- */
+  .stage{display:flex; gap:14px; align-items:flex-start;}
+  .char-box{flex:0 0 150px; text-align:center; position:sticky; top:14px;}
+  .char{width:150px; height:190px;}
+  .bubble{position:relative; background:#fff; border:2.5px solid var(--purple); border-radius:16px;
+          padding:14px 16px; font-size:15.5px; line-height:1.55; flex:1; min-height:90px;}
+  .bubble:before{content:''; position:absolute; left:-14px; top:34px; border:8px solid transparent;
+                 border-right:12px solid var(--purple);}
+  .bubble:after{content:''; position:absolute; left:-9px; top:36.5px; border:6px solid transparent;
+                border-right:9px solid #fff;}
+  .qopt{display:block; width:100%; text-align:left; margin-top:8px; padding:12px 14px; border-radius:12px;
+        border:2px solid #e5dcf5; background:#fbf9ff; cursor:pointer; font-size:14.5px;}
+  .qopt:hover{border-color:var(--purple);}
+  .qopt.correct{background:#e3f9f1; border-color:var(--mint);}
+  .qopt.wrong{background:#ffecec; border-color:var(--red);}
+  .explain{margin-top:10px; padding:12px 14px; border-radius:12px; font-size:14px; line-height:1.5;}
+  .explain.good{background:#e3f9f1;}
+  .explain.bad{background:#fff3e0;}
+  .progress{height:8px; background:#eee6fb; border-radius:99px; overflow:hidden; margin-bottom:14px;}
+  .progress > div{height:100%; background:linear-gradient(90deg,var(--pink),var(--purple)); width:0; transition:width .3s;}
+  .hidden{display:none !important;}
+
+  /* character animations */
+  @keyframes bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-5px)}}
+  @keyframes blink{0%,92%,100%{transform:scaleY(1)}95%{transform:scaleY(.08)}}
+  @keyframes talk{0%,100%{transform:scaleY(.3)}50%{transform:scaleY(1)}}
+  @keyframes wiggle{0%,100%{transform:rotate(0)}25%{transform:rotate(-4deg)}75%{transform:rotate(4deg)}}
+  #charBody{animation:bob 2.6s ease-in-out infinite; transform-origin:bottom center;}
+  .eye{animation:blink 4s infinite; transform-origin:center;}
+  .talking #mouth{animation:talk .28s infinite; transform-origin:center;}
+  .celebrate #charBody{animation:wiggle .5s ease-in-out 3;}
+  .expr .mouth-neutral,.expr .mouth-happy,.expr .mouth-sad,.expr .mouth-o{display:none;}
+  .expr.neutral .mouth-neutral{display:inline;}
+  .expr.happy .mouth-happy{display:inline;}
+  .expr.sad .mouth-sad{display:inline;}
+  .expr.talk .mouth-o{display:inline;}
+  .sad .brow-l{transform:rotate(14deg);} .sad .brow-r{transform:rotate(-14deg);}
+  .toggle{display:flex; align-items:center; gap:8px; font-size:13.5px; color:var(--soft); cursor:pointer;}
+  .spin{display:inline-block; width:16px; height:16px; border:3px solid #e5dcf5; border-top-color:var(--purple);
+        border-radius:50%; animation:rot 1s linear infinite; vertical-align:-3px;}
+  @keyframes rot{to{transform:rotate(360deg)}}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header>
+    <div>
+      <div class="logo">Study <span class="spark">Spark</span> ⚡</div>
+      <div class="sub">Upload a lecture. Lulu teaches it back to you.</div>
+    </div>
+    <div style="margin-left:auto">
+      <button class="btn btn-ghost" id="settingsBtn" style="padding:9px 14px; font-size:13px;">⚙ Key</button>
+    </div>
+  </header>
+
+  <!-- HOME -->
+  <section id="home">
+    <div class="card">
+      <h2>📚 New lesson</h2>
+      <div class="drop" id="drop">
+        <p style="font-size:15px;"><b>Drop a lecture PDF here</b> or tap to choose</p>
+        <p class="muted" style="margin-top:6px;">PDF, TXT or MD · the text is sent to Gemini to build your lesson</p>
+        <input type="file" id="fileInput" accept=".pdf,.txt,.md" class="hidden">
+      </div>
+      <div id="work" class="hidden" style="margin-top:12px;">
+        <span class="spin"></span> <span id="workMsg">Reading your lecture…</span>
+      </div>
+      <p class="muted" id="keyNote" style="margin-top:12px;"></p>
+      <div class="row" style="margin-top:12px;">
+        <button class="btn btn-purple" id="demoBtn">✨ Try a demo lesson (no key needed)</button>
+      </div>
+    </div>
+
+    <div class="card" id="libCard">
+      <h2>🗂 My lessons</h2>
+      <div id="lessonList"><p class="muted">No lessons yet. Upload a lecture or try the demo.</p></div>
+    </div>
+  </section>
+
+  <!-- SETTINGS -->
+  <section id="settings" class="hidden">
+    <div class="card">
+      <h2>⚙ Gemini API key</h2>
+      <p class="muted">Free key, no card: open <b>aistudio.google.com</b> → sign in with Google → <b>Get API key</b> → paste it here once. It is stored only in this browser, never in the app code.</p>
+      <input type="password" id="keyInput" placeholder="AIza…" autocomplete="off">
+      <div class="row" style="margin-top:12px;">
+        <button class="btn btn-mint" id="saveKey">Save key</button>
+        <button class="btn btn-ghost" id="backHome1">Back</button>
+      </div>
+      <p class="muted" id="keyStatus" style="margin-top:10px;"></p>
+    </div>
+  </section>
+
+  <!-- LESSON -->
+  <section id="lesson" class="hidden">
+    <div class="progress"><div id="pbar"></div></div>
+    <div class="stage">
+      <div class="char-box">
+        <svg class="char expr neutral" id="charSvg" viewBox="0 0 150 190">
+          <g id="charBody">
+            <!-- hijab -->
+            <path d="M75 14 C40 14 26 44 26 74 C26 96 34 112 30 132 C46 142 104 142 120 132 C116 112 124 96 124 74 C124 44 110 14 75 14 Z" fill="#8e6bf0"/>
+            <!-- face -->
+            <ellipse cx="75" cy="76" rx="36" ry="34" fill="#ffd9c0"/>
+            <!-- inner hijab line -->
+            <path d="M41 66 C44 40 58 28 75 28 C92 28 106 40 109 66 C104 48 92 38 75 38 C58 38 46 48 41 66 Z" fill="#7a5ad9"/>
+            <!-- brows -->
+            <rect class="brow-l" x="52" y="62" width="14" height="3.4" rx="1.7" fill="#5a4632"/>
+            <rect class="brow-r" x="84" y="62" width="14" height="3.4" rx="1.7" fill="#5a4632"/>
+            <!-- eyes -->
+            <g class="eye"><circle cx="59" cy="74" r="4.6" fill="#3b2d4a"/><circle cx="60.6" cy="72.4" r="1.5" fill="#fff"/></g>
+            <g class="eye"><circle cx="91" cy="74" r="4.6" fill="#3b2d4a"/><circle cx="92.6" cy="72.4" r="1.5" fill="#fff"/></g>
+            <!-- blush -->
+            <ellipse cx="51" cy="86" rx="5.5" ry="3.4" fill="#ffb0c0" opacity=".8"/>
+            <ellipse cx="99" cy="86" rx="5.5" ry="3.4" fill="#ffb0c0" opacity=".8"/>
+            <!-- mouths -->
+            <g id="mouthSet">
+              <path class="mouth-neutral" d="M68 92 Q75 96 82 92" stroke="#c25b4e" stroke-width="3" fill="none" stroke-linecap="round"/>
+              <path class="mouth-happy" d="M65 90 Q75 102 85 90 Z" fill="#c25b4e"/>
+              <path class="mouth-sad" d="M67 97 Q75 90 83 97" stroke="#c25b4e" stroke-width="3" fill="none" stroke-linecap="round"/>
+              <ellipse id="mouth" class="mouth-o" cx="75" cy="94" rx="6" ry="5" fill="#c25b4e"/>
+            </g>
+            <!-- body -->
+            <path d="M45 132 C45 120 105 120 105 132 L110 176 C110 184 40 184 40 176 Z" fill="#ff6b9d"/>
+            <rect x="60" y="128" width="30" height="10" rx="5" fill="#ffd9c0"/>
+            <!-- book -->
+            <rect x="52" y="146" width="46" height="26" rx="4" fill="#fff" stroke="#e0d4f5" stroke-width="2"/>
+            <line x1="75" y1="146" x2="75" y2="172" stroke="#e0d4f5" stroke-width="2"/>
+            <line x1="58" y1="153" x2="70" y2="153" stroke="#cdbcf5" stroke-width="2"/>
+            <line x1="58" y1="159" x2="70" y2="159" stroke="#cdbcf5" stroke-width="2"/>
+            <line x1="80" y1="153" x2="92" y2="153" stroke="#cdbcf5" stroke-width="2"/>
+            <line x1="80" y1="159" x2="92" y2="159" stroke="#cdbcf5" stroke-width="2"/>
+          </g>
+        </svg>
+        <label class="toggle"><input type="checkbox" id="voiceToggle" checked> 🔊 voice</label>
+      </div>
+      <div style="flex:1; min-width:0;">
+        <div class="bubble" id="bubble">…</div>
+        <div id="quizBox"></div>
+        <div class="row" style="margin-top:14px;">
+          <button class="btn btn-pink hidden" id="nextBtn">Next ➜</button>
+          <button class="btn btn-mint hidden" id="finishBtn">Finish 🎉</button>
+        </div>
+      </div>
+    </div>
+    <div class="row" style="margin-top:22px;">
+      <button class="btn btn-ghost" id="backHome2">← My lessons</button>
+      <span class="pill" id="lessonTitle"></span>
+    </div>
+  </section>
+
+</div>
+
+<script>
+"use strict";
+/* ================= Study Spark prototype =================
+   Upload lecture -> Gemini builds a lesson JSON -> Lulu teaches it.
+   Key lives only in localStorage. Voice = browser speechSynthesis (free).
+===========================================================*/
+
+const MODELS = ["gemini-3.8-flash","gemini-3.6-flash","gemini-3.5-flash-lite"];
+const $ = id => document.getElementById(id);
+const store = {
+  get lessons(){ try{ return JSON.parse(localStorage.getItem("ss.lessons")||"[]"); }catch(e){ return []; } },
+  set lessons(v){ localStorage.setItem("ss.lessons", JSON.stringify(v)); },
+  get key(){ return localStorage.getItem("ss.key")||""; },
+  set key(v){ localStorage.setItem("ss.key", v); }
+};
+
+const SYS = `You are Lulu, a warm, funny young tutor for a physiotherapy student.
+Turn the lecture into a spoken-style interactive lesson in simple English (keep medical/scientific terms).
+Return strict JSON: {"title": string, "sections": [{"heading": string,
+"explanation": string (2-4 short sentences, friendly spoken tone, as if a girl friend explains it),
+"question": {"q": string, "options": [4 strings], "correctIndex": 0-3,
+"explainRight": string (short cheer + why), "explainWrong": string (kind correction + the right idea)}}]}.
+3 to 6 sections. Every section has exactly one MCQ with 4 options.`;
+
+const SCHEMA = { type:"OBJECT", properties:{
+  title:{type:"STRING"},
+  sections:{type:"ARRAY", items:{type:"OBJECT", properties:{
+    heading:{type:"STRING"}, explanation:{type:"STRING"},
+    question:{type:"OBJECT", properties:{
+      q:{type:"STRING"}, options:{type:"ARRAY", items:{type:"STRING"}},
+      correctIndex:{type:"INTEGER"}, explainRight:{type:"STRING"}, explainWrong:{type:"STRING"}},
+      required:["q","options","correctIndex","explainRight","explainWrong"]}
+  }, required:["heading","explanation","question"]}}
+}, required:["title","sections"]};
+
+/* ---------- demo lesson (offline sample) ---------- */
+const DEMO = { title:"Demo: The Cell (histology basics)", sections:[
+ { heading:"Meet the cell",
+   explanation:"Okay so picture the cell as a tiny city. The cell membrane is the city wall, it decides what goes in and out. Inside, the cytoplasm is like the streets where everything moves around.",
+   question:{ q:"What is the main job of the cell membrane?", options:["Makes energy","Controls what enters and leaves the cell","Stores DNA","Digests waste"], correctIndex:1,
+   explainRight:"Yes! The membrane is selectively permeable, it is the gatekeeper of the cell.",
+   explainWrong:"Not quite. The membrane's job is controlling what enters and leaves. Energy is the mitochondria's job." }},
+ { heading:"The boss: nucleus",
+   explanation:"The nucleus is the boss office of the city. It keeps the DNA, which is basically the instruction manual for everything the cell does.",
+   question:{ q:"Where is DNA stored in the cell?", options:["Ribosome","Mitochondria only","Nucleus","Cell membrane"], correctIndex:2,
+   explainRight:"Correct! DNA lives in the nucleus, safe and organized.",
+   explainWrong:"Close, but no. DNA is stored in the nucleus. Ribosomes only read the instructions to build proteins." }},
+ { heading:"Power plant: mitochondria",
+   explanation:"Mitochondria are the power plants. They take nutrients and turn them into ATP, the energy currency every cell spends to do work.",
+   question:{ q:"Which organelle produces ATP?", options:["Mitochondria","Nucleus","Golgi apparatus","Lysosome"], correctIndex:0,
+   explainRight:"Exactly! Mitochondria = ATP factory. Never forget this one, exams love it.",
+   explainWrong:"Actually it is the mitochondria. Lysosomes digest waste, the Golgi packages proteins." }}
+]};
+
+/* ---------- view switching ---------- */
+function show(id){ ["home","settings","lesson"].forEach(v=>$(v).classList.toggle("hidden", v!==id)); }
+
+/* ---------- character ---------- */
+function setExpr(e){ // neutral | happy | sad | talk
+  const svg=$("charSvg");
+  svg.classList.remove("neutral","happy","sad","talk","celebrate");
+  svg.classList.add(e);
+  if(e==="happy"){ svg.classList.add("celebrate"); }
+}
+function setTalking(on){
+  $("charSvg").classList.toggle("talking", on);
+  if(on) setExpr("talk"); else if($("charSvg").classList.contains("talk")) setExpr("neutral");
+}
+
+/* ---------- voice (browser speechSynthesis, free) ---------- */
+let voice=null;
+function pickVoice(){
+  const vs=speechSynthesis.getVoices().filter(v=>v.lang.startsWith("en"));
+  voice = vs.find(v=>/female|samantha|zira|google us english/i.test(v.name)) || vs[0] || null;
+}
+if("speechSynthesis" in window){ pickVoice(); speechSynthesis.onvoiceschanged=pickVoice; }
+function say(text, done){
+  if(!$("voiceToggle").checked || !("speechSynthesis" in window)){ setTalking(true); setTimeout(()=>{setTalking(false); done&&done();}, Math.min(6000, 900+text.length*28)); return; }
+  speechSynthesis.cancel();
+  const u=new SpeechSynthesisUtterance(text);
+  if(voice) u.voice=voice; u.rate=1.02; u.pitch=1.15;
+  u.onstart=()=>setTalking(true);
+  u.onend=()=>{ setTalking(false); done&&done(); };
+  u.onerror=()=>{ setTalking(false); done&&done(); };
+  speechSynthesis.speak(u);
+}
+
+/* ---------- file reading ---------- */
+if(window.pdfjsLib){ pdfjsLib.GlobalWorkerOptions.workerSrc="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js"; }
+async function extractText(file){
+  if(/\.(txt|md)$/i.test(file.name)) return await file.text();
+  const buf=await file.arrayBuffer();
+  const pdf=await pdfjsLib.getDocument({data:buf}).promise;
+  let out="";
+  for(let p=1;p<=pdf.numPages;p++){
+    const page=await pdf.getPage(p);
+    const tc=await page.getTextContent();
+    out+=tc.items.map(i=>i.str).join(" ")+"\n";
+    if(out.length>80000) break;
+  }
+  return out;
+}
+
+/* ---------- Gemini ---------- */
+async function generateLesson(text){
+  const key=store.key;
+  if(!key) throw new Error("NO_KEY");
+  let lastErr=null;
+  for(const model of MODELS){
+    try{
+      const res=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,{
+        method:"POST",
+        headers:{ "Content-Type":"application/json", "x-goog-api-key":key },
+        body:JSON.stringify({
+          systemInstruction:{parts:[{text:SYS}]},
+          contents:[{parts:[{text:"Lecture content:\n"+text.slice(0,60000)}]}],
+          generationConfig:{ responseMimeType:"application/json", responseSchema:SCHEMA }
+        })
+      });
+      if(!res.ok){ lastErr=new Error(model+" HTTP "+res.status); continue; }
+      const data=await res.json();
+      const raw=data.candidates?.[0]?.content?.parts?.[0]?.text;
+      const lesson=JSON.parse(raw);
+      if(!lesson.sections?.length) throw new Error("empty lesson");
+      return lesson;
+    }catch(e){ lastErr=e; }
+  }
+  throw lastErr||new Error("generation failed");
+}
+
+/* ---------- home wiring ---------- */
+function refreshKeyNote(){
+  $("keyNote").innerHTML = store.key
+    ? "✅ Gemini key saved in this browser. Uploads will auto-generate lessons."
+    : "🔑 To auto-generate lessons you need a free Gemini key: tap <b>⚙ Key</b> above. (Demo works without it.)";
+}
+function renderLibrary(){
+  const ls=store.lessons, box=$("lessonList");
+  if(!ls.length){ box.innerHTML='<p class="muted">No lessons yet. Upload a lecture or try the demo.</p>'; return; }
+  box.innerHTML="";
+  ls.slice().reverse().forEach((l,ri)=>{
+    const i=ls.length-1-ri;
+    const div=document.createElement("div");
+    div.className="lesson-item";
+    div.innerHTML=`<div><div class="t"></div><div class="d">${l.sections.length} sections · ${new Date(l.ts).toLocaleDateString()}</div></div><span>▶</span>`;
+    div.querySelector(".t").textContent=l.title;
+    div.onclick=()=>startLesson(i);
+    box.appendChild(div);
+  });
+}
+$("demoBtn").onclick=()=>{ const ls=store.lessons; ls.push({...DEMO, ts:Date.now(), demo:true}); store.lessons=ls; startLesson(ls.length-1); };
+$("settingsBtn").onclick=()=>{ $("keyInput").value=store.key; show("settings"); };
+$("saveKey").onclick=()=>{ store.key=$("keyInput").value.trim(); $("keyStatus").textContent="Saved ✔ (only in this browser)"; refreshKeyNote(); };
+$("backHome1").onclick=()=>show("home");
+$("backHome2").onclick=()=>{ speechSynthesis.cancel&&speechSynthesis.cancel(); renderLibrary(); show("home"); };
+
+const drop=$("drop"), fi=$("fileInput");
+drop.onclick=()=>fi.click();
+drop.ondragover=e=>{ e.preventDefault(); drop.classList.add("over"); };
+drop.ondragleave=()=>drop.classList.remove("over");
+drop.ondrop=e=>{ e.preventDefault(); drop.classList.remove("over"); if(e.dataTransfer.files[0]) handleFile(e.dataTransfer.files[0]); };
+fi.onchange=()=>{ if(fi.files[0]) handleFile(fi.files[0]); fi.value=""; };
+
+async function handleFile(file){
+  $("work").classList.remove("hidden");
+  try{
+    $("workMsg").textContent="Reading your lecture…";
+    const text=await extractText(file);
+    if(text.trim().length<200) throw new Error("I could not find enough text in this file (scanned PDFs without a text layer will not work yet).");
+    $("workMsg").textContent="Lulu is preparing your lesson…";
+    const lesson=await generateLesson(text);
+    const ls=store.lessons; ls.push({...lesson, ts:Date.now()}); store.lessons=ls;
+    startLesson(ls.length-1);
+  }catch(e){
+    if(e.message==="NO_KEY"){ alert("Add your free Gemini key first (⚙ Key top right), or try the demo lesson."); show("settings"); }
+    else alert("Sorry, that did not work: "+e.message);
+  }finally{ $("work").classList.add("hidden"); }
+}
+
+/* ---------- lesson player ---------- */
+let cur=null, idx=0;
+function startLesson(i){
+  cur=store.lessons[i]; idx=0;
+  $("lessonTitle").textContent=cur.title;
+  show("lesson");
+  playSection();
+}
+function playSection(){
+  const s=cur.sections[idx];
+  $("pbar").style.width=((idx)/cur.sections.length*100)+"%";
+  $("quizBox").innerHTML="";
+  $("nextBtn").classList.add("hidden");
+  $("finishBtn").classList.add("hidden");
+  setExpr("neutral");
+  const bubble=`${s.heading}: ${s.explanation}`;
+  typeBubble(s.explanation, s.heading);
+  say(bubble);
+  buildQuiz(s);
+}
+function typeBubble(text, heading){
+  const b=$("bubble");
+  b.innerHTML=`<b style="color:var(--purple)"></b><span></span>`;
+  b.querySelector("b").textContent=heading+"\u2002\u2014\u2002";
+  const span=b.querySelector("span");
+  let i=0;
+  const t=setInterval(()=>{
+    span.textContent=text.slice(0,i); i+=3;
+    if(i>=text.length){ span.textContent=text; clearInterval(t); }
+  },18);
+}
+function buildQuiz(s){
+  const q=s.question, box=$("quizBox");
+  const wrap=document.createElement("div");
+  wrap.innerHTML=`<p style="font-weight:700; margin:14px 0 4px;">🤔 ${q.q}</p>`;
+  const answered={v:false};
+  q.options.forEach((opt,oi)=>{
+    const b=document.createElement("button");
+    b.className="qopt"; b.textContent=opt;
+    b.onclick=()=>{
+      if(answered.v) return; answered.v=true;
+      const right = oi===q.correctIndex;
+      box.querySelectorAll(".qopt").forEach((el,i)=>{ if(i===q.correctIndex) el.classList.add("correct"); });
+      if(!right) b.classList.add("wrong");
+      const ex=document.createElement("div");
+      ex.className="explain "+(right?"good":"bad");
+      ex.textContent = right? q.explainRight : q.explainWrong;
+      wrap.appendChild(ex);
+      setExpr(right?"happy":"sad");
+      say(right? q.explainRight : q.explainWrong, ()=>setExpr(right?"happy":"neutral"));
+      if(idx<cur.sections.length-1) $("nextBtn").classList.remove("hidden");
+      else{ $("finishBtn").classList.remove("hidden"); $("pbar").style.width="100%"; }
+    };
+    wrap.appendChild(b);
+  });
+  box.appendChild(wrap);
+}
+$("nextBtn").onclick=()=>{ idx++; playSection(); window.scrollTo({top:0,behavior:"smooth"}); };
+$("finishBtn").onclick=()=>{
+  setExpr("happy");
+  $("bubble").innerHTML="🎉 Lesson complete! You did great. Come back any time, upload another lecture and we will keep going!";
+  say("Lesson complete! You did great! Come back any time.");
+  $("finishBtn").classList.add("hidden");
+};
+
+/* ---------- init ---------- */
+refreshKeyNote(); renderLibrary();
+</script>
+</body>
+</html>
