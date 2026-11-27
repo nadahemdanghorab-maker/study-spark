@@ -66,6 +66,16 @@
   .progress > div{height:100%; background:linear-gradient(90deg,var(--pink),var(--purple)); width:0; transition:width .3s;}
   .hidden{display:none !important;}
   .voice-note{font-size:11.5px; color:var(--amber); margin-top:6px; min-height:14px;}
+  .mic-row{display:flex; gap:8px; align-items:center; justify-content:center; margin-top:8px;}
+  .mic-btn{border:none; cursor:pointer; background:var(--pink); color:#fff; font-weight:700; font-size:13px; padding:9px 14px; border-radius:99px;}
+  .mic-btn:disabled{opacity:.55; cursor:default;}
+  .mic-btn.listening{animation:micpulse 1s infinite;}
+  @keyframes micpulse{0%,100%{transform:scale(1)}50%{transform:scale(1.08)}}
+  .mic-note{font-size:11px; color:var(--soft); margin-top:6px; line-height:1.45;}
+  .chips{display:flex; gap:8px; margin:10px 0 0;}
+  .chip{font-size:11px; font-weight:700; padding:3px 10px; border-radius:99px; background:#eef3ff; color:#4a6bd6;}
+  .chip.pts{background:#fff4e0; color:#b97e10;}
+  .you-said{margin-top:10px; padding:10px 14px; border-radius:12px; background:#f0f6ff; font-size:13.5px; color:#3d5578;}
 
   /* character animations */
   @keyframes bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-5px)}}
@@ -203,6 +213,14 @@
             <option value="off">Off</option>
           </select>
         </div>
+        <div class="mic-row">
+          <button class="mic-btn" id="micBtn">🎙 Discuss</button>
+          <select id="speakLang" title="Answer language">
+            <option value="en-US">EN</option>
+            <option value="ar-EG">عربي</option>
+          </select>
+        </div>
+        <div class="mic-note">Tap the mic and answer out loud. Your voice is transcribed on your device; the text goes to Google Gemini when your key is set.</div>
         <div class="voice-note" id="voiceNote"></div>
       </div>
       <div style="flex:1; min-width:0;">
@@ -242,7 +260,9 @@ const store = {
   get ttsVoice(){ return localStorage.getItem("ss.ttsVoice")||"Sulafat"; },
   set ttsVoice(v){ localStorage.setItem("ss.ttsVoice", v); },
   get voiceMode(){ return localStorage.getItem("ss.voiceMode")||"gemini"; },
-  set voiceMode(v){ localStorage.setItem("ss.voiceMode", v); }
+  set voiceMode(v){ localStorage.setItem("ss.voiceMode", v); },
+  get speakLang(){ return localStorage.getItem("ss.speakLang")||"en-US"; },
+  set speakLang(v){ localStorage.setItem("ss.speakLang", v); }
 };
 
 const SYS = `You are Lulu, a warm, funny young tutor for a physiotherapy student.
@@ -250,6 +270,7 @@ Turn the lecture into a spoken-style interactive lesson in simple English (keep 
 Return strict JSON: {"title": string, "sections": [{"heading": string,
 "explanation": string (2-4 short sentences, friendly spoken tone, as if a girl friend explains it),
 "question": {"q": string, "options": [4 strings], "correctIndex": 0-3,
+"difficulty": "Easy"|"Medium"|"Hard", "points": integer 5-20 (harder question = more points),
 "explainRight": string (short cheer + why), "explainWrong": string (kind correction + the right idea)}}]}.
 3 to 6 sections. Every section has exactly one MCQ with 4 options.`;
 
@@ -259,8 +280,9 @@ const SCHEMA = { type:"OBJECT", properties:{
     heading:{type:"STRING"}, explanation:{type:"STRING"},
     question:{type:"OBJECT", properties:{
       q:{type:"STRING"}, options:{type:"ARRAY", items:{type:"STRING"}},
-      correctIndex:{type:"INTEGER"}, explainRight:{type:"STRING"}, explainWrong:{type:"STRING"}},
-      required:["q","options","correctIndex","explainRight","explainWrong"]}
+      correctIndex:{type:"INTEGER"}, difficulty:{type:"STRING"}, points:{type:"INTEGER"},
+      explainRight:{type:"STRING"}, explainWrong:{type:"STRING"}},
+      required:["q","options","correctIndex","difficulty","points","explainRight","explainWrong"]}
   }, required:["heading","explanation","question"]}}
 }, required:["title","sections"]};
 
@@ -268,17 +290,17 @@ const SCHEMA = { type:"OBJECT", properties:{
 const DEMO = { title:"Demo: The Cell (histology basics)", sections:[
  { heading:"Meet the cell",
    explanation:"Okay so picture the cell as a tiny city. The cell membrane is the city wall, it decides what goes in and out. Inside, the cytoplasm is like the streets where everything moves around.",
-   question:{ q:"What is the main job of the cell membrane?", options:["Makes energy","Controls what enters and leaves the cell","Stores DNA","Digests waste"], correctIndex:1,
+   question:{ q:"What is the main job of the cell membrane?", options:["Makes energy","Controls what enters and leaves the cell","Stores DNA","Digests waste"], correctIndex:1, difficulty:"Easy", points:5,
    explainRight:"Yes! The membrane is selectively permeable, it is the gatekeeper of the cell.",
    explainWrong:"Not quite. The membrane's job is controlling what enters and leaves. Energy is the mitochondria's job." }},
  { heading:"The boss: nucleus",
    explanation:"The nucleus is the boss office of the city. It keeps the DNA, which is basically the instruction manual for everything the cell does.",
-   question:{ q:"Where is DNA stored in the cell?", options:["Ribosome","Mitochondria only","Nucleus","Cell membrane"], correctIndex:2,
+   question:{ q:"Where is DNA stored in the cell?", options:["Ribosome","Mitochondria only","Nucleus","Cell membrane"], correctIndex:2, difficulty:"Medium", points:10,
    explainRight:"Correct! DNA lives in the nucleus, safe and organized.",
    explainWrong:"Close, but no. DNA is stored in the nucleus. Ribosomes only read the instructions to build proteins." }},
  { heading:"Power plant: mitochondria",
    explanation:"Mitochondria are the power plants. They take nutrients and turn them into ATP, the energy currency every cell spends to do work.",
-   question:{ q:"Which organelle produces ATP?", options:["Mitochondria","Nucleus","Golgi apparatus","Lysosome"], correctIndex:0,
+   question:{ q:"Which organelle produces ATP?", options:["Mitochondria","Nucleus","Golgi apparatus","Lysosome"], correctIndex:0, difficulty:"Easy", points:5,
    explainRight:"Exactly! Mitochondria = ATP factory. Never forget this one, exams love it.",
    explainWrong:"Actually it is the mitochondria. Lysosomes digest waste, the Golgi packages proteins." }}
 ]};
@@ -450,6 +472,53 @@ function prefetchSection(s){
   });
 }
 
+/* ---------- voice discussion (talk back to Lulu) ---------- */
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let discussing=false;
+
+function currentSection(){ return cur ? cur.sections[idx] : null; }
+
+function listenOnce(lang){
+  return new Promise((resolve,reject)=>{
+    const r=new SR();
+    r.lang=lang; r.interimResults=false; r.maxAlternatives=1; r.continuous=false;
+    let settled=false;
+    const watchdog=setTimeout(()=>{ if(!settled){ settled=true; try{ r.abort(); }catch(e){} reject(new Error("no-speech")); } }, 20000);
+    const done=(fn,v)=>{ clearTimeout(watchdog); fn(v); };
+    r.onresult=(ev)=>{ if(settled) return; settled=true; done(resolve, ev.results[0][0].transcript); };
+    r.onerror=(ev)=>{ if(settled) return; settled=true; done(reject, new Error(ev.error||"mic error")); };
+    r.onend=()=>{ if(!settled){ settled=true; done(reject, new Error("no-speech")); } };
+    r.start();
+  });
+}
+
+async function discussWithGemini(userText){
+  const s=currentSection(), q=s.question, key=store.key;
+  const lang = store.speakLang==="ar-EG" ? "Egyptian Arabic" : "English";
+  const prompt=`You are Lulu, a warm, funny young tutor for a physiotherapy student.
+Lesson section: "${s.heading}". Explanation already given: "${s.explanation}".
+Quiz question: "${q.q}". Options: ${q.options.map((o,i)=>"ABCD"[i]+") "+o).join("; ")}.
+Correct answer: ${q.options[q.correctIndex]}.
+The student just answered out loud (voice transcription): "${userText}".
+Reply in ${lang}, 2-4 short spoken sentences: react to what she said (agree, correct, or discuss it), explain briefly why, and end with one short follow-up question to keep the discussion going. Sound like a supportive friend, not a textbook.`;
+  let lastErr=null;
+  for(const model of MODELS){
+    try{
+      const res=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,{
+        method:"POST",
+        headers:{ "Content-Type":"application/json", "x-goog-api-key":key },
+        body:JSON.stringify({ contents:[{parts:[{text:prompt}]}] })
+      });
+      if(!res.ok){ lastErr=new Error(model+" HTTP "+res.status); continue; }
+      const data=await res.json();
+      const txt=(data.candidates?.[0]?.content?.parts||[]).map(p=>p.text||"").join("").trim();
+      if(txt) return txt;
+      lastErr=new Error("empty reply");
+    }catch(e){ lastErr=e; }
+  }
+  throw lastErr||new Error("discussion failed");
+}
+
 /* ---------- file reading ---------- */
 if(window.pdfjsLib){ pdfjsLib.GlobalWorkerOptions.workerSrc="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js"; }
 async function extractText(file){
@@ -528,6 +597,44 @@ $("backHome1").onclick=()=>show("home");
 $("backHome2").onclick=()=>{ stopSpeaking(); renderLibrary(); show("home"); };
 $("voiceMode").onchange=()=>{ store.voiceMode=$("voiceMode").value; voiceNoteShown=false; noteVoice(""); };
 
+/* ---------- mic: discuss with Lulu ---------- */
+$("speakLang").value=store.speakLang;
+$("speakLang").onchange=()=>{ store.speakLang=$("speakLang").value; };
+$("micBtn").onclick=async ()=>{
+  if(discussing) return;
+  if(!SR){ noteVoice("voice chat needs Chrome or Edge"); return; }
+  const s=currentSection(); if(!s) return;
+  discussing=true;
+  const mb=$("micBtn");
+  mb.disabled=true; mb.classList.add("listening"); mb.textContent="🎙 Listening…";
+  stopSpeaking(); setExpr("neutral");
+  try{
+    const heard=await listenOnce(store.speakLang);
+    const ys=document.createElement("div");
+    ys.className="you-said"; ys.textContent="🗣 You said: "+heard;
+    $("quizBox").appendChild(ys);
+    mb.classList.remove("listening"); mb.textContent="🎙 Thinking…";
+    let reply=null;
+    if(store.key){
+      try{ reply=await discussWithGemini(heard); }catch(e){}
+    }
+    if(!reply){
+      reply="I heard you! "+s.question.explainRight+" Tap ⚙ Key and add your free Gemini key so we can really discuss your answer.";
+      noteVoice("add your free key for live discussion");
+    }
+    typeBubble(reply, "Lulu");
+    setExpr("happy");
+    say(reply, ()=>setExpr("neutral"));
+  }catch(e){
+    noteVoice((e.message==="not-allowed"||e.message==="service-not-allowed")
+      ? "microphone blocked — allow mic access in the address bar"
+      : "didn't catch that — tap the mic and try again");
+  }finally{
+    discussing=false;
+    mb.disabled=false; mb.classList.remove("listening"); mb.textContent="🎙 Discuss";
+  }
+};
+
 const drop=$("drop"), fi=$("fileInput");
 drop.onclick=()=>fi.click();
 drop.ondragover=e=>{ e.preventDefault(); drop.classList.add("over"); };
@@ -587,6 +694,12 @@ function buildQuiz(s){
   const q=s.question, box=$("quizBox");
   const wrap=document.createElement("div");
   wrap.innerHTML=`<p style="font-weight:700; margin:14px 0 4px;">🤔 ${q.q}</p>`;
+  if(q.difficulty || q.points){
+    const chips=document.createElement("div"); chips.className="chips";
+    if(q.difficulty){ const c=document.createElement("span"); c.className="chip"; c.textContent=q.difficulty; chips.appendChild(c); }
+    if(q.points){ const c=document.createElement("span"); c.className="chip pts"; c.textContent="+"+q.points+" pts"; chips.appendChild(c); }
+    wrap.appendChild(chips);
+  }
   const answered={v:false};
   q.options.forEach((opt,oi)=>{
     const b=document.createElement("button");
