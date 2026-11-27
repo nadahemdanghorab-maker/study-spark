@@ -46,6 +46,18 @@
          box-shadow:0 10px 34px rgba(59,45,74,.25); background:#222;}
   .stage .visual{position:absolute; inset:0;}
   .stage .visual svg{width:100%; height:100%; display:block;}
+  .stage{cursor:zoom-in;}
+  .stage .visual:after{content:''; position:absolute; inset:0; pointer-events:none;
+                       background:radial-gradient(ellipse at 60% 40%, transparent 52%, rgba(20,12,40,.30) 100%);}
+  .stage .visual img{animation:kenburns 22s ease-in-out infinite alternate; will-change:transform;}
+  @keyframes kenburns{0%{transform:scale(1) translate(0,0)}100%{transform:scale(1.13) translate(-1.6%,-1.2%)}}
+  .lightbox{position:fixed; inset:0; background:rgba(15,10,30,.93); display:flex; align-items:center; justify-content:center;
+            z-index:60; cursor:zoom-out; padding:3vw;}
+  .lightbox img{max-width:94vw; max-height:92vh; border-radius:14px; box-shadow:0 24px 70px rgba(0,0,0,.55); animation:lbIn .25s ease-out;}
+  .lightbox .lbx-svg{width:min(94vw, calc(92vh*16/9)); aspect-ratio:16/9; border-radius:14px; overflow:hidden;
+                     box-shadow:0 24px 70px rgba(0,0,0,.55); animation:lbIn .25s ease-out;}
+  .lightbox .lbx-svg svg{width:100%; height:100%; display:block;}
+  @keyframes lbIn{0%{transform:scale(.92); opacity:0}100%{transform:scale(1); opacity:1}}
   .stage .overlay{position:absolute; left:0; right:0; bottom:0; padding:26px 30px;
                   background:linear-gradient(transparent, rgba(20,12,40,.72)); color:#fff;}
   .stage .overlay h3{font-size:30px; font-weight:800; line-height:1.15; text-shadow:0 2px 8px rgba(0,0,0,.35);}
@@ -320,6 +332,19 @@ function wrapText(ctx, text, x, y, maxW, lineH, rtl){
 }
 
 /* ---------- editor state ---------- */
+function enlarge(){
+  if(!cur) return;
+  const s=cur.slides[idx];
+  const lb=document.createElement("div");
+  lb.className="lightbox";
+  if(s.photo){
+    const img=document.createElement("img"); img.src=s.photo; lb.appendChild(img);
+  }else{
+    const d=document.createElement("div"); d.className="lbx-svg"; d.innerHTML=sanitizeSvg(s.svg); lb.appendChild(d);
+  }
+  lb.onclick=()=>lb.remove();
+  document.body.appendChild(lb);
+}
 let cur=null, idx=0;
 
 function renderSlide(){
@@ -356,6 +381,7 @@ function openDeck(deck){
   show("editor");
   if(deck.mode==="photo") fillPhotos(deck);
 }
+$("stage").onclick=()=>enlarge();
 
 /* ---------- home wiring ---------- */
 function refreshKeyNote(){
