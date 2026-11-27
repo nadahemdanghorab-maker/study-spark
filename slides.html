@@ -1,0 +1,451 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Slide Spark - type a topic, get a beautiful deck</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" integrity="sha384-JcnsjUPPylna1s1fvi1u12X5qjY5OL56iySh75FdtrwhO/SWXgMjoVqcKyIIWOLk" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.min.js" integrity="sha384-hK7gX9u0oUco/pFqSXo84Uwh/YCSmg482hWVq97/wuhEZuQ7HJy3PirwvCEfDKk5" crossorigin="anonymous"></script>
+<style>
+  :root{
+    --bg:#fdf6ff; --card:#ffffff; --ink:#3b2d4a; --soft:#8a7aa0;
+    --pink:#ff6b9d; --purple:#8e6bf0; --mint:#37c9a0; --amber:#ffb020;
+  }
+  *{box-sizing:border-box; margin:0; padding:0; font-family:'Segoe UI',system-ui,-apple-system,sans-serif;}
+  body{background:linear-gradient(160deg,#fdeaff 0%,#e8f4ff 55%,#eaffe9 100%); min-height:100vh; color:var(--ink);}
+  .wrap{max-width:980px; margin:0 auto; padding:20px 16px 60px;}
+  header{display:flex; align-items:center; gap:12px; padding:14px 0 22px; flex-wrap:wrap;}
+  .logo{font-size:26px; font-weight:800; letter-spacing:.5px;}
+  .logo .spark{color:var(--pink);}
+  header .sub{color:var(--soft); font-size:13px; flex:1;}
+  .card{background:var(--card); border-radius:20px; padding:20px; box-shadow:0 6px 24px rgba(142,107,240,.12); margin-bottom:16px;}
+  h2{font-size:18px; margin-bottom:10px;}
+  .btn{display:inline-block; border:none; cursor:pointer; font-weight:700; font-size:15px;
+       padding:12px 20px; border-radius:14px; transition:transform .08s;}
+  .btn:active{transform:scale(.96);}
+  .btn-pink{background:var(--pink); color:#fff;}
+  .btn-purple{background:var(--purple); color:#fff;}
+  .btn-ghost{background:#f1ecfa; color:var(--purple);}
+  .btn-mint{background:var(--mint); color:#fff;}
+  .btn:disabled{opacity:.5; cursor:default;}
+  .btn-sm{padding:9px 14px; font-size:13px;}
+  textarea,input[type=text],input[type=password]{width:100%; padding:12px 14px; border:1.5px solid #ddd3f0; border-radius:12px; font-size:15px; margin-top:6px;}
+  textarea{min-height:80px; resize:vertical;}
+  select{padding:10px 12px; border:1.5px solid #ddd3f0; border-radius:10px; font-size:14px; background:#fff; color:var(--ink);}
+  .row{display:flex; gap:10px; flex-wrap:wrap; align-items:center;}
+  .muted{color:var(--soft); font-size:12.5px; line-height:1.5;}
+  .deck-item{display:flex; justify-content:space-between; align-items:center; gap:10px;
+             padding:12px 14px; border-radius:14px; background:#faf7ff; margin-bottom:8px; cursor:pointer;}
+  .deck-item:hover{background:#f2ebff;}
+  .deck-item .t{font-weight:700;}
+  .deck-item .d{font-size:12px; color:var(--soft);}
+  .hidden{display:none !important;}
+  /* ---- slide stage ---- */
+  .stage-wrap{position:relative;}
+  .stage{position:relative; width:100%; aspect-ratio:16/9; border-radius:18px; overflow:hidden;
+         box-shadow:0 10px 34px rgba(59,45,74,.25); background:#222;}
+  .stage .visual{position:absolute; inset:0;}
+  .stage .visual svg{width:100%; height:100%; display:block;}
+  .stage .overlay{position:absolute; left:0; right:0; bottom:0; padding:26px 30px;
+                  background:linear-gradient(transparent, rgba(20,12,40,.72)); color:#fff;}
+  .stage .overlay h3{font-size:30px; font-weight:800; line-height:1.15; text-shadow:0 2px 8px rgba(0,0,0,.35);}
+  .stage .overlay p{font-size:16px; margin-top:6px; opacity:.94; text-shadow:0 1px 6px rgba(0,0,0,.35);}
+  .stage .overlay[dir=rtl]{text-align:right;}
+  .nav-arrow{position:absolute; top:50%; transform:translateY(-50%); border:none; cursor:pointer;
+             background:rgba(255,255,255,.9); color:var(--purple); font-size:20px; font-weight:800;
+             width:42px; height:42px; border-radius:50%; box-shadow:0 3px 12px rgba(0,0,0,.2);}
+  .nav-arrow.prev{left:10px;} .nav-arrow.next{right:10px;}
+  .counter{position:absolute; top:10px; right:14px; background:rgba(20,12,40,.55); color:#fff;
+           font-size:12px; font-weight:700; padding:4px 10px; border-radius:99px;}
+  .thumbs{display:flex; gap:8px; margin-top:12px; overflow-x:auto; padding-bottom:4px;}
+  .thumb{flex:0 0 120px; aspect-ratio:16/9; border-radius:10px; overflow:hidden; cursor:pointer;
+         border:3px solid transparent; position:relative; background:#333;}
+  .thumb.active{border-color:var(--purple);}
+  .thumb .visual{position:absolute; inset:0;}
+  .thumb .visual svg{width:100%; height:100%; display:block;}
+  .thumb .cap{position:absolute; left:0; right:0; bottom:0; font-size:9px; color:#fff; padding:3px 5px;
+              background:linear-gradient(transparent, rgba(20,12,40,.8)); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+  .status{font-size:13px; color:var(--purple); font-weight:700; min-height:18px; margin-top:8px;}
+  .toolbar{display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin:14px 0;}
+  .edit-row{display:flex; gap:8px; margin-top:6px;}
+  .edit-row input{flex:1; margin-top:0;}
+  a.link{color:var(--purple); font-weight:700; text-decoration:none; font-size:14px;}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="logo">Slide <span class="spark">Spark</span> 🎨</div>
+    <div class="sub">Type a topic. Get a beautiful, picture-first deck.</div>
+    <a class="link" href="index.html">📚 Study Spark</a>
+    <button class="btn btn-ghost btn-sm" id="settingsBtn">⚙ Key</button>
+  </header>
+
+  <!-- HOME -->
+  <section id="home">
+    <div class="card">
+      <h2>What is your presentation about?</h2>
+      <textarea id="topic" placeholder="e.g. The knee joint: bones, ligaments, and the injuries I should know for my exam"></textarea>
+      <div class="row" style="margin-top:12px;">
+        <select id="langPick" title="Deck language">
+          <option value="en">English</option>
+          <option value="ar">العربية</option>
+        </select>
+        <select id="countPick" title="Slides">
+          <option value="4">4 slides</option>
+          <option value="6" selected>6 slides</option>
+          <option value="8">8 slides</option>
+        </select>
+        <button class="btn btn-pink" id="makeBtn">✨ Make my deck</button>
+        <button class="btn btn-ghost" id="demoBtn">🎬 Demo deck (no key)</button>
+      </div>
+      <div class="status" id="homeStatus"></div>
+      <p class="muted" id="keyNote" style="margin-top:10px;"></p>
+    </div>
+    <div class="card">
+      <h2>My decks</h2>
+      <div id="deckList"></div>
+    </div>
+  </section>
+
+  <!-- SETTINGS -->
+  <section id="settings" class="hidden">
+    <div class="card">
+      <h2>⚙ Gemini API key</h2>
+      <p class="muted">Free key, no card: open <b>aistudio.google.com</b> → sign in with Google → <b>Get API key</b> → paste it here once. It is stored only in this browser, never in the app code.<br><b>Privacy:</b> your key stays in this browser only; your topic text goes to Google Gemini to build your slides.</p>
+      <input type="password" id="keyInput" placeholder="Paste your Gemini API key">
+      <div class="row" style="margin-top:10px;">
+        <button class="btn btn-purple" id="saveKey">Save</button>
+        <button class="btn btn-ghost" id="backHome1">← Back</button>
+        <span class="muted" id="keyStatus"></span>
+      </div>
+    </div>
+  </section>
+
+  <!-- EDITOR -->
+  <section id="editor" class="hidden">
+    <div class="card">
+      <div class="toolbar">
+        <button class="btn btn-ghost btn-sm" id="backHome2">← My decks</button>
+        <b id="deckTitle" style="flex:1; min-width:150px;"></b>
+        <button class="btn btn-ghost btn-sm" id="pngBtn">🖼 PNG</button>
+        <button class="btn btn-ghost btn-sm" id="pdfBtn">📄 PDF</button>
+        <button class="btn btn-mint btn-sm" id="pptxBtn">📊 PPTX</button>
+      </div>
+      <div class="stage-wrap">
+        <div class="stage" id="stage"></div>
+        <button class="nav-arrow prev" id="prevBtn">‹</button>
+        <button class="nav-arrow next" id="nextBtn">›</button>
+        <div class="counter" id="counter"></div>
+      </div>
+      <div class="thumbs" id="thumbs"></div>
+      <div class="edit-row">
+        <input type="text" id="editPrompt" placeholder="Edit by prompt, e.g. &quot;make slide 2 more colorful&quot; or &quot;add a summary slide&quot;">
+        <button class="btn btn-purple" id="editBtn">✨ Apply</button>
+      </div>
+      <div class="status" id="editStatus"></div>
+    </div>
+  </section>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const MODELS = ["gemini-3.8-flash","gemini-3.6-flash","gemini-3.5-flash-lite"];
+
+/* ---------- storage ---------- */
+const store = {
+  get key(){ return localStorage.getItem("ss2.key")||""; },
+  set key(v){ localStorage.setItem("ss2.key", v); },
+  get decks(){ try{ return JSON.parse(localStorage.getItem("ss2.decks")||"[]"); }catch(e){ return []; } },
+  set decks(v){ localStorage.setItem("ss2.decks", JSON.stringify(v)); },
+  get lang(){ return localStorage.getItem("ss2.lang")||"en"; },
+  set lang(v){ localStorage.setItem("ss2.lang", v); }
+};
+
+/* ---------- generation prompt ---------- */
+const SYS = `You are a world-class presentation designer making slide decks for a university student.
+Style rules (very important):
+- PICTURE-FIRST: every slide is dominated by one big, beautiful, colorful illustration. Text is minimal: a short heading (max 8 words) and one short sentence.
+- Each illustration is a complete inline SVG with viewBox="0 0 1280 720": modern flat vector style, rich gradients, layered shapes, vibrant colors, softly lit scenes. No external images or links, no <script>, no animation.
+- The SVG must fill the whole canvas edge to edge (it is the slide background) and leave the bottom-left area calmer/darker so white text can sit on it.
+- Slides tell a story: strong title slide, one idea per slide, memorable closing slide.
+Return strict JSON only:
+{"title": string, "slides": [{"heading": string, "subtext": string, "svg": string (complete <svg ...>...</svg>)}]}.`;
+
+const SCHEMA = { type:"OBJECT", properties:{
+  title:{type:"STRING"},
+  slides:{type:"ARRAY", items:{type:"OBJECT", properties:{
+    heading:{type:"STRING"}, subtext:{type:"STRING"}, svg:{type:"STRING"}},
+    required:["heading","subtext","svg"]}}
+}, required:["title","slides"]};
+
+async function geminiJSON(prompt){
+  const key=store.key;
+  if(!key) throw new Error("NO_KEY");
+  let lastErr=null;
+  for(const model of MODELS){
+    try{
+      const res=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,{
+        method:"POST",
+        headers:{ "Content-Type":"application/json", "x-goog-api-key":key },
+        body:JSON.stringify({
+          systemInstruction:{parts:[{text:SYS}]},
+          contents:[{parts:[{text:prompt}]}],
+          generationConfig:{ responseMimeType:"application/json", responseSchema:SCHEMA }
+        })
+      });
+      if(!res.ok){ lastErr=new Error(model+" HTTP "+res.status); continue; }
+      const data=await res.json();
+      const raw=data.candidates?.[0]?.content?.parts?.[0]?.text;
+      const deck=JSON.parse(raw);
+      if(!deck.slides?.length) throw new Error("empty deck");
+      return deck;
+    }catch(e){ lastErr=e; }
+  }
+  throw lastErr||new Error("generation failed");
+}
+
+/* ---------- demo deck (offline) ---------- */
+const DEMO = { title:"Demo: The Knee Joint", slides:[
+ { heading:"The knee: your body's hinge", subtext:"Three bones, four ligaments, one amazing joint.",
+   svg:`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720"><defs><linearGradient id="g1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8e6bf0"/><stop offset="1" stop-color="#ff6b9d"/></linearGradient></defs><rect width="1280" height="720" fill="url(#g1)"/><circle cx="900" cy="300" r="190" fill="#ffffff" opacity=".18"/><circle cx="900" cy="300" r="130" fill="#ffd9c0"/><circle cx="900" cy="300" r="70" fill="#fff" opacity=".9"/><rect x="820" y="60" width="160" height="150" rx="70" fill="#f7e8ff"/><rect x="820" y="390" width="160" height="220" rx="70" fill="#f7e8ff"/><path d="M0 720 L0 560 Q320 480 640 560 T1280 560 L1280 720 Z" fill="#3b2d4a" opacity=".35"/></svg>` },
+ { heading:"Ligaments keep it stable", subtext:"ACL and PCL cross inside; MCL and LCL guard the sides.",
+   svg:`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720"><defs><linearGradient id="g2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#37c9a0"/><stop offset="1" stop-color="#2c6fd6"/></linearGradient></defs><rect width="1280" height="720" fill="url(#g2)"/><rect x="760" y="90" width="120" height="240" rx="56" fill="#ffffff" opacity=".92"/><rect x="760" y="390" width="120" height="240" rx="56" fill="#ffffff" opacity=".92"/><path d="M800 330 L860 400 M860 330 L800 400" stroke="#ff6b9d" stroke-width="22" stroke-linecap="round"/><circle cx="640" cy="180" r="60" fill="#ffb020" opacity=".85"/><path d="M0 720 L0 580 Q400 500 760 580 T1280 580 L1280 720 Z" fill="#12233f" opacity=".35"/></svg>` },
+ { heading:"Move well, protect it", subtext:"Strong quads and hips are the knee's best friends.",
+   svg:`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720"><defs><linearGradient id="g3" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#ffb020"/><stop offset="1" stop-color="#ff6b9d"/></linearGradient></defs><rect width="1280" height="720" fill="url(#g3)"/><circle cx="880" cy="340" r="170" fill="#fff" opacity=".2"/><path d="M830 180 L880 340 L830 500 M930 180 L880 340 L930 500" stroke="#fff" stroke-width="26" stroke-linecap="round" fill="none"/><circle cx="880" cy="340" r="46" fill="#8e6bf0"/><path d="M0 720 L0 600 Q360 520 700 600 T1280 600 L1280 720 Z" fill="#4a1f3d" opacity=".35"/></svg>` }
+]};
+
+/* ---------- view switching ---------- */
+function show(id){ ["home","settings","editor"].forEach(v=>$(v).classList.toggle("hidden", v!==id)); }
+
+/* ---------- SVG helpers ---------- */
+function sanitizeSvg(s){
+  return String(s||"")
+    .replace(/<script[\s\S]*?<\/script>/gi,"")
+    .replace(/ on\w+="[^"]*"/gi,"")
+    .replace(/ on\w+='[^']*'/gi,"");
+}
+function svgHost(svgStr){
+  const d=document.createElement("div");
+  d.className="visual";
+  d.innerHTML=sanitizeSvg(svgStr);
+  return d;
+}
+function rasterize(svgStr, w, h){
+  return new Promise((resolve,reject)=>{
+    let s=sanitizeSvg(svgStr);
+    if(!/width=/.test(s)) s=s.replace(/<svg /, `<svg width="${w}" `);
+    if(!/height=/.test(s)) s=s.replace(/<svg /, `<svg height="${h}" `);
+    const url=URL.createObjectURL(new Blob([s],{type:"image/svg+xml"}));
+    const img=new Image();
+    img.onload=()=>{
+      const c=document.createElement("canvas"); c.width=w; c.height=h;
+      c.getContext("2d").drawImage(img,0,0,w,h);
+      URL.revokeObjectURL(url);
+      resolve(c.toDataURL("image/png"));
+    };
+    img.onerror=()=>{ URL.revokeObjectURL(url); reject(new Error("svg render failed")); };
+    img.src=url;
+  });
+}
+function wrapText(ctx, text, x, y, maxW, lineH, rtl){
+  const words=String(text||"").split(/\s+/);
+  let line="", lines=[];
+  for(const w of words){
+    const t=line? line+" "+w : w;
+    if(ctx.measureText(t).width>maxW && line){ lines.push(line); line=w; }
+    else line=t;
+  }
+  if(line) lines.push(line);
+  lines.forEach((l,i)=>ctx.fillText(l, x, y+i*lineH));
+  return lines.length;
+}
+
+/* ---------- editor state ---------- */
+let cur=null, idx=0;
+
+function renderSlide(){
+  const s=cur.slides[idx];
+  const stage=$("stage");
+  stage.innerHTML="";
+  stage.appendChild(svgHost(s.svg));
+  const ov=document.createElement("div");
+  ov.className="overlay";
+  if(store.lang==="ar") ov.dir="rtl";
+  const h=document.createElement("h3"); h.textContent=s.heading;
+  const p=document.createElement("p"); p.textContent=s.subtext;
+  ov.appendChild(h); ov.appendChild(p);
+  stage.appendChild(ov);
+  $("counter").textContent=(idx+1)+" / "+cur.slides.length;
+  document.querySelectorAll(".thumb").forEach((t,i)=>t.classList.toggle("active", i===idx));
+}
+function renderThumbs(){
+  const box=$("thumbs"); box.innerHTML="";
+  cur.slides.forEach((s,i)=>{
+    const t=document.createElement("div");
+    t.className="thumb";
+    t.appendChild(svgHost(s.svg));
+    const cap=document.createElement("div"); cap.className="cap"; cap.textContent=s.heading;
+    t.appendChild(cap);
+    t.onclick=()=>{ idx=i; renderSlide(); };
+    box.appendChild(t);
+  });
+}
+function openDeck(deck){
+  cur=deck; idx=0;
+  $("deckTitle").textContent=deck.title;
+  renderThumbs(); renderSlide();
+  show("editor");
+}
+
+/* ---------- home wiring ---------- */
+function refreshKeyNote(){
+  $("keyNote").innerHTML = store.key
+    ? "✅ Gemini key saved in this browser. Decks generate with one tap."
+    : "🔑 To generate decks you need a free Gemini key: tap <b>⚙ Key</b> above. (Demo deck works without it.)";
+}
+function renderDecks(){
+  const ls=store.decks, box=$("deckList");
+  if(!ls.length){ box.innerHTML='<p class="muted">No decks yet. Type a topic above or try the demo.</p>'; return; }
+  box.innerHTML="";
+  ls.slice().reverse().forEach((l,ri)=>{
+    const i=ls.length-1-ri;
+    const div=document.createElement("div");
+    div.className="deck-item";
+    div.innerHTML=`<div><div class="t"></div><div class="d">${l.slides.length} slides · ${new Date(l.ts).toLocaleDateString()}</div></div><span>▶</span>`;
+    div.querySelector(".t").textContent=l.title;
+    div.onclick=()=>openDeck(l);
+    box.appendChild(div);
+  });
+}
+
+$("langPick").value=store.lang;
+$("langPick").onchange=()=>{ store.lang=$("langPick").value; };
+$("makeBtn").onclick=async ()=>{
+  const topic=$("topic").value.trim();
+  const st=$("homeStatus");
+  if(!topic){ st.textContent="Type a topic first."; return; }
+  if(!store.key){ st.textContent="Add your free Gemini key first (⚙ Key top right), or try the demo deck."; return; }
+  $("makeBtn").disabled=true;
+  st.textContent="Designing your deck… this takes about 30-60 seconds.";
+  try{
+    const lang = store.lang==="ar" ? "Arabic (simple, clear)" : "English";
+    const deck=await geminiJSON(`Topic: ${topic}\nDeck language: ${lang}.\nNumber of slides: ${$("countPick").value}.`);
+    deck.ts=Date.now();
+    const ls=store.decks; ls.push(deck); store.decks=ls;
+    st.textContent="";
+    renderDecks();
+    openDeck(deck);
+  }catch(e){
+    st.textContent = e.message==="NO_KEY"
+      ? "Add your free Gemini key first (⚙ Key top right), or try the demo deck."
+      : "Generation hiccup ("+e.message+"). Try again in a moment.";
+  }finally{ $("makeBtn").disabled=false; }
+};
+$("demoBtn").onclick=()=>{ const ls=store.decks; ls.push({...JSON.parse(JSON.stringify(DEMO)), ts:Date.now(), demo:true}); store.decks=ls; renderDecks(); openDeck(store.decks[store.decks.length-1]); };
+$("settingsBtn").onclick=()=>{ $("keyInput").value=store.key; show("settings"); };
+$("saveKey").onclick=()=>{ store.key=$("keyInput").value.trim(); $("keyStatus").textContent="Saved ✔ (only in this browser)"; refreshKeyNote(); };
+$("backHome1").onclick=()=>show("home");
+$("backHome2").onclick=()=>{ renderDecks(); show("home"); };
+
+/* ---------- editor wiring ---------- */
+$("prevBtn").onclick=()=>{ if(idx>0){ idx--; renderSlide(); } };
+$("nextBtn").onclick=()=>{ if(idx<cur.slides.length-1){ idx++; renderSlide(); } };
+$("editBtn").onclick=async ()=>{
+  const instr=$("editPrompt").value.trim();
+  const st=$("editStatus");
+  if(!instr){ st.textContent="Type an edit first."; return; }
+  if(!store.key){ st.textContent="Editing needs your free Gemini key (⚙ Key on the home page)."; return; }
+  $("editBtn").disabled=true;
+  st.textContent="Applying your edit…";
+  try{
+    const lang = store.lang==="ar" ? "Arabic" : "English";
+    const updated=await geminiJSON(
+      `Here is an existing deck as JSON:\n${JSON.stringify({title:cur.title, slides:cur.slides}).slice(0,55000)}\n\nApply this edit and return the FULL updated deck (same JSON shape, keep every slide's svg complete): ${instr}\nKeep the deck language: ${lang}.`);
+    updated.ts=cur.ts||Date.now();
+    const ls=store.decks;
+    const i=ls.findIndex(d=>d.ts===updated.ts && d.title===cur.title);
+    if(i>=0){ ls[i]=updated; store.decks=ls; }
+    cur=updated; idx=Math.min(idx, cur.slides.length-1);
+    $("deckTitle").textContent=cur.title;
+    renderThumbs(); renderSlide();
+    $("editPrompt").value="";
+    st.textContent="Done ✔";
+    setTimeout(()=>{ if($("editStatus").textContent==="Done ✔") $("editStatus").textContent=""; }, 2500);
+  }catch(e){ st.textContent="Edit hiccup ("+e.message+"). Try again."; }
+  finally{ $("editBtn").disabled=false; }
+};
+
+/* ---------- export ---------- */
+function slidePNG(s, withText){
+  return rasterize(s.svg, 1280, 720).then(url=>{
+    if(!withText) return url;
+    return new Promise(res=>{
+      const img=new Image();
+      img.onload=()=>{
+        const c=document.createElement("canvas"); c.width=1280; c.height=720;
+        const ctx=c.getContext("2d");
+        ctx.drawImage(img,0,0);
+        const g=ctx.createLinearGradient(0,420,0,720);
+        g.addColorStop(0,"rgba(20,12,40,0)"); g.addColorStop(1,"rgba(20,12,40,0.72)");
+        ctx.fillStyle=g; ctx.fillRect(0,420,1280,300);
+        const rtl = store.lang==="ar";
+        ctx.fillStyle="#fff"; ctx.textAlign = rtl? "right":"left";
+        const x = rtl? 1250:30;
+        ctx.direction = rtl? "rtl":"ltr";
+        ctx.font="800 44px 'Segoe UI', system-ui, sans-serif";
+        const used=wrapText(ctx, s.heading, x, 590, 900, 52, rtl);
+        ctx.font="400 24px 'Segoe UI', system-ui, sans-serif";
+        wrapText(ctx, s.subtext, x, 590+used*52+6, 900, 32, rtl);
+        res(c.toDataURL("image/png"));
+      };
+      img.src=url;
+    });
+  });
+}
+function download(name, url){
+  const a=document.createElement("a"); a.href=url; a.download=name; a.click();
+}
+$("pngBtn").onclick=async ()=>{
+  $("pngBtn").disabled=true;
+  try{ download(`slide-${idx+1}.png`, await slidePNG(cur.slides[idx], true)); }catch(e){}
+  $("pngBtn").disabled=false;
+};
+$("pdfBtn").onclick=async ()=>{
+  const st=$("editStatus"); $("pdfBtn").disabled=true; st.textContent="Building PDF…";
+  try{
+    const pdf=new jspdf.jsPDF({orientation:"landscape", unit:"px", format:[1280,720]});
+    for(let i=0;i<cur.slides.length;i++){
+      if(i>0) pdf.addPage([1280,720],"landscape");
+      pdf.addImage(await slidePNG(cur.slides[i], true), "PNG", 0, 0, 1280, 720);
+    }
+    pdf.save((cur.title||"deck").replace(/[^\w؀-ۿ -]+/g,"")+".pdf");
+    st.textContent="";
+  }catch(e){ st.textContent="PDF failed ("+e.message+")."; }
+  $("pdfBtn").disabled=false;
+};
+$("pptxBtn").onclick=async ()=>{
+  const st=$("editStatus"); $("pptxBtn").disabled=true; st.textContent="Building PPTX…";
+  try{
+    const p=new PptxGenJS();
+    p.defineLayout({name:"W169", width:13.33, height:7.5});
+    p.layout="W169";
+    for(const s of cur.slides){
+      const slide=p.addSlide();
+      slide.addImage({data: await slidePNG(s, false), x:0, y:0, w:13.33, h:7.5});
+      slide.addText(s.heading, {x:0.3, y:5.4, w:9.5, h:0.9, fontSize:30, bold:true, color:"FFFFFF",
+        align: store.lang==="ar"?"right":"left", rtlMode: store.lang==="ar"});
+      slide.addText(s.subtext, {x:0.3, y:6.25, w:9.5, h:0.7, fontSize:15, color:"F3EFFF",
+        align: store.lang==="ar"?"right":"left", rtlMode: store.lang==="ar"});
+    }
+    await p.writeFile({fileName:(cur.title||"deck").replace(/[^\w -]+/g,"")+".pptx"});
+    st.textContent="";
+  }catch(e){ st.textContent="PPTX failed ("+e.message+")."; }
+  $("pptxBtn").disabled=false;
+};
+
+/* ---------- init ---------- */
+refreshKeyNote(); renderDecks();
+</script>
+</body>
+</html>
