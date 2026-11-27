@@ -45,6 +45,7 @@
   .stage{position:relative; width:100%; aspect-ratio:16/9; border-radius:18px; overflow:hidden;
          box-shadow:0 10px 34px rgba(59,45,74,.25); background:#222;}
   .stage .visual{position:absolute; inset:0;}
+  .stage .morph-layer{position:absolute; inset:0;}
   .stage .visual svg{width:100%; height:100%; display:block;}
   .stage{cursor:zoom-in;}
   .stage .visual:after{content:''; position:absolute; inset:0; pointer-events:none;
@@ -145,6 +146,7 @@
       <div class="toolbar">
         <button class="btn btn-ghost btn-sm" id="backHome2">← My decks</button>
         <b id="deckTitle" style="flex:1; min-width:150px;"></b>
+        <button class="btn btn-ghost btn-sm" id="morphBtn">✨ Morph: on</button>
         <button class="btn btn-ghost btn-sm" id="pngBtn">🖼 PNG</button>
         <button class="btn btn-ghost btn-sm" id="pdfBtn">📄 PDF</button>
         <button class="btn btn-mint btn-sm" id="pptxBtn">📊 PPTX</button>
@@ -176,7 +178,9 @@ const store = {
   get decks(){ try{ return JSON.parse(localStorage.getItem("ss2.decks")||"[]"); }catch(e){ return []; } },
   set decks(v){ localStorage.setItem("ss2.decks", JSON.stringify(v)); },
   get lang(){ return localStorage.getItem("ss2.lang")||"en"; },
-  set lang(v){ localStorage.setItem("ss2.lang", v); }
+  set lang(v){ localStorage.setItem("ss2.lang", v); },
+  get morph(){ return localStorage.getItem("ss2.morph")!=="off"; },
+  set morph(v){ localStorage.setItem("ss2.morph", v?"on":"off"); }
 };
 
 /* ---------- generation prompt ---------- */
@@ -250,10 +254,26 @@ function sanitizeSvg(s){
     .replace(/ on\w+="[^"]*"/gi,"")
     .replace(/ on\w+='[^']*'/gi,"");
 }
+let svgSeq=0;
+/* every copy of an SVG gets its own ids, so gradients/defs never collide
+   between the outgoing and incoming slide of a transition */
+function uniquifySvg(svgStr){
+  const sfx="-s"+(++svgSeq);
+  const ids=[];
+  let out=svgStr
+    .replace(/\bid\s*=\s*"([^"]+)"/g,(m,id)=>{ids.push(id); return 'id="'+id+sfx+'"';})
+    .replace(/\bid\s*=\s*'([^']+)'/g,(m,id)=>{ids.push(id); return "id='"+id+sfx+"'";});
+  ids.forEach(id=>{
+    const esc=id.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
+    out=out.replace(new RegExp("url\\(\\s*#"+esc+"\\s*\\)","g"),"url(#"+id+sfx+")");
+    out=out.replace(new RegExp("href\\s*=\\s*([\"'])#"+esc+"\\1","g"),(m,q)=>"href="+q+"#"+id+sfx+q);
+  });
+  return out;
+}
 function svgHost(svgStr){
   const d=document.createElement("div");
   d.className="visual";
-  d.innerHTML=sanitizeSvg(svgStr);
+  d.innerHTML=uniquifySvg(sanitizeSvg(svgStr));
   return d;
 }
 function visualHost(s){
@@ -354,20 +374,151 @@ function enlarge(){
 }
 let cur=null, idx=0;
 
-function renderSlide(){
-  const s=cur.slides[idx];
-  const stage=$("stage");
-  stage.innerHTML="";
-  stage.appendChild(visualHost(s));
+function buildSlideLayer(s){
+  const layer=document.createElement("div");
+  layer.className="morph-layer";
+  layer.appendChild(visualHost(s));
   const ov=document.createElement("div");
   ov.className="overlay";
   if(store.lang==="ar") ov.dir="rtl";
   const h=document.createElement("h3"); h.textContent=s.heading;
   const p=document.createElement("p"); p.textContent=s.subtext;
   ov.appendChild(h); ov.appendChild(p);
-  stage.appendChild(ov);
+  layer.appendChild(ov);
+  return layer;
+}
+function syncSlideChrome(){
   $("counter").textContent=(idx+1)+" / "+cur.slides.length;
   document.querySelectorAll(".thumb").forEach((t,i)=>t.classList.toggle("active", i===idx));
+}
+function renderSlide(){
+  clearTimeout(morphTimer); morphTimer=null;
+  const stage=$("stage");
+  stage.innerHTML="";
+  stage.appendChild(buildSlideLayer(cur.slides[idx]));
+  syncSlideChrome();
+}
+
+/* ---------- morph transition: matching shapes fly between slides ---------- */
+const MORPH_MS=780;
+let morphTimer=null;
+function morphOn(){
+  if(!store.morph) return false;
+  try{ if(window.matchMedia("(prefers-reduced-motion: reduce)").matches) return false; }catch(e){}
+  return true;
+}
+function collectParts(layer, box){
+  const out=[];
+  layer.querySelectorAll("svg path,svg rect,svg circle,svg ellipse,svg polygon,svg polyline,svg line,svg image,svg text,svg use").forEach(el=>{
+    if(el.closest("defs,clipPath,mask,marker,pattern,linearGradient,radialGradient")) return;
+    const r=el.getBoundingClientRect();
+    if(r.width<1.5 && r.height<1.5) return;
+    out.push({el, tag:el.tagName.toLowerCase(), cx:r.left+r.width/2-box.left, cy:r.top+r.height/2-box.top, w:r.width, h:r.height});
+  });
+  return out;
+}
+const MORPH_KINDS={rect:["rect"], circle:["circle","ellipse"], ellipse:["circle","ellipse"],
+  path:["path","polygon","polyline","rect"], polygon:["polygon","path"], polyline:["polyline","path"],
+  line:["line","path"], image:["image"], text:["text"], use:["use"]};
+function matchParts(oldP, newP){
+  const pairs=[];
+  oldP.forEach((o,oi)=>newP.forEach((n,ni)=>{
+    const kinds=MORPH_KINDS[n.tag]||[n.tag];
+    if(kinds.indexOf(o.tag)<0) return;
+    const d=Math.hypot(o.cx-n.cx, o.cy-n.cy);
+    const sizePen=Math.abs(Math.log((o.w+8)/(n.w+8)))+Math.abs(Math.log((o.h+8)/(n.h+8)));
+    const score=d/520+sizePen*0.85;
+    if(score<1.5) pairs.push({oi,ni,score});
+  }));
+  pairs.sort((a,b)=>a.score-b.score);
+  const usedO={}, usedN={}, matched=[];
+  for(const p of pairs){
+    if(usedO[p.oi]||usedN[p.ni]) continue;
+    usedO[p.oi]=usedN[p.ni]=1; matched.push(p);
+  }
+  return { matched, restNew:newP.map((_,i)=>i).filter(i=>!usedN[i]) };
+}
+function finishMorph(){
+  clearTimeout(morphTimer); morphTimer=null;
+  const layers=$("stage").querySelectorAll(".morph-layer");
+  layers.forEach((l,i)=>{ if(i<layers.length-1) l.remove(); });
+  const live=layers[layers.length-1];
+  if(!live) return;
+  live.style.transition=""; live.style.opacity="";
+  live.querySelectorAll("[data-morph]").forEach(el=>{
+    el.style.transition=""; el.style.transform=""; el.style.transformBox=""; el.style.transformOrigin=""; el.style.willChange="";
+    delete el.dataset.morph;
+  });
+  live.querySelectorAll("[data-fade]").forEach(el=>{ el.style.transition=""; el.style.opacity=""; delete el.dataset.fade; });
+  const ov=live.querySelector(".overlay"); if(ov){ ov.style.transition=""; ov.style.opacity=""; ov.style.transform=""; }
+  const im=live.querySelector("img"); if(im){ im.style.transition=""; im.style.opacity=""; }
+}
+function morphTo(newIdx){
+  if(!cur || !cur.slides[newIdx]) return;
+  const stage=$("stage");
+  finishMorph();
+  if(newIdx===idx || !stage.firstChild || !morphOn()){ idx=newIdx; renderSlide(); return; }
+
+  const oldLayer=document.createElement("div");
+  oldLayer.className="morph-layer";
+  while(stage.firstChild) oldLayer.appendChild(stage.firstChild);
+  stage.appendChild(oldLayer);
+
+  idx=newIdx;
+  const newLayer=buildSlideLayer(cur.slides[idx]);
+  stage.appendChild(newLayer);
+
+  const box=stage.getBoundingClientRect();
+  const oldP=collectParts(oldLayer,box), newP=collectParts(newLayer,box);
+  const {matched, restNew}=matchParts(oldP,newP);
+  const EASE="cubic-bezier(.22,.61,.25,1)";
+
+  matched.forEach(({oi,ni})=>{
+    const o=oldP[oi], n=newP[ni];
+    o.el.style.visibility="hidden";
+    const svg=n.el.ownerSVGElement;
+    const k=svg ? (svg.getBoundingClientRect().width/1280||1) : 1;
+    const dx=(o.cx-n.cx)/k, dy=(o.cy-n.cy)/k;
+    const sx=Math.max(.02,o.w/Math.max(1,n.w)), sy=Math.max(.02,o.h/Math.max(1,n.h));
+    n.el.style.transformBox="fill-box";
+    n.el.style.transformOrigin="center";
+    n.el.style.willChange="transform";
+    n.el.style.transform="translate("+dx+"px,"+dy+"px) scale("+sx+","+sy+")";
+    n.el.dataset.morph="1";
+  });
+  const fadeIns=restNew.map(ni=>{
+    const el=newP[ni].el;
+    const base=parseFloat(getComputedStyle(el).opacity);
+    el.dataset.fade="1";
+    el.style.opacity="0";
+    return {el, base:isNaN(base)?1:base};
+  });
+  const newImg=newLayer.querySelector("img");
+  if(newImg) newImg.style.opacity="0";
+  const newOv=newLayer.querySelector(".overlay");
+  if(newOv){ newOv.style.opacity="0"; newOv.style.transform="translateY(16px)"; }
+
+  void stage.offsetWidth;  /* force layout so the start state is committed */
+
+  matched.forEach(({ni})=>{
+    const el=newP[ni].el;
+    el.style.transition="transform "+MORPH_MS+"ms "+EASE;
+    el.style.transform="none";
+  });
+  fadeIns.forEach((f,i)=>{
+    f.el.style.transition="opacity "+Math.round(MORPH_MS*0.55)+"ms ease-out "+Math.round(MORPH_MS*0.25+i*18)+"ms";
+    f.el.style.opacity=String(f.base);
+  });
+  if(newImg){ newImg.style.transition="opacity "+MORPH_MS+"ms ease-out"; newImg.style.opacity="1"; }
+  if(newOv){ newOv.style.transition="opacity 420ms ease-out 120ms, transform 520ms "+EASE+" 120ms"; newOv.style.opacity="1"; newOv.style.transform="none"; }
+  oldLayer.style.transition="opacity "+Math.round(MORPH_MS*0.75)+"ms ease-out";
+  oldLayer.style.opacity="0";
+
+  morphTimer=setTimeout(finishMorph, MORPH_MS+260);
+  syncSlideChrome();
+}
+function refreshMorphBtn(){
+  const b=$("morphBtn"); if(b) b.textContent = store.morph ? "✨ Morph: on" : "✨ Morph: off";
 }
 function renderThumbs(){
   const box=$("thumbs"); box.innerHTML="";
@@ -377,7 +528,7 @@ function renderThumbs(){
     t.appendChild(visualHost(s));
     const cap=document.createElement("div"); cap.className="cap"; cap.textContent=s.heading;
     t.appendChild(cap);
-    t.onclick=()=>{ idx=i; renderSlide(); };
+    t.onclick=()=>morphTo(i);
     box.appendChild(t);
   });
 }
@@ -444,8 +595,16 @@ $("backHome1").onclick=()=>show("home");
 $("backHome2").onclick=()=>{ renderDecks(); show("home"); };
 
 /* ---------- editor wiring ---------- */
-$("prevBtn").onclick=()=>{ if(idx>0){ idx--; renderSlide(); } };
-$("nextBtn").onclick=()=>{ if(idx<cur.slides.length-1){ idx++; renderSlide(); } };
+$("prevBtn").onclick=()=>{ if(idx>0) morphTo(idx-1); };
+$("nextBtn").onclick=()=>{ if(idx<cur.slides.length-1) morphTo(idx+1); };
+$("morphBtn").onclick=()=>{ store.morph=!store.morph; refreshMorphBtn(); };
+document.addEventListener("keydown",e=>{
+  if($("editor").classList.contains("hidden") || !cur) return;
+  const tag=(e.target.tagName||"").toLowerCase();
+  if(tag==="input"||tag==="textarea"||tag==="select") return;
+  if(e.key==="ArrowRight"||e.key==="PageDown"||e.key===" "){ if(idx<cur.slides.length-1){ morphTo(idx+1); e.preventDefault(); } }
+  else if(e.key==="ArrowLeft"||e.key==="PageUp"){ if(idx>0){ morphTo(idx-1); e.preventDefault(); } }
+});
 $("editBtn").onclick=async ()=>{
   const instr=$("editPrompt").value.trim();
   const st=$("editStatus");
@@ -539,6 +698,33 @@ $("pdfBtn").onclick=async ()=>{
   }catch(e){ st.textContent="PDF failed ("+e.message+")."; }
   $("pdfBtn").disabled=false;
 };
+/* PowerPoint Morph is a Microsoft extension, not part of the base OOXML schema, so
+   PptxGenJS cannot write it. We patch it into the finished file with JSZip
+   (already loaded by the PptxGenJS bundle). Wrapped in mc:AlternateContent so
+   readers that don't know Morph get a plain fade instead of nothing. */
+const MORPH_TRANSITION='<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006">'
++'<mc:Choice xmlns:p159="http://schemas.microsoft.com/office/powerpoint/2015/09/main" Requires="p159">'
++'<p:transition xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main" spd="slow" p14:dur="1400">'
++'<p159:morph option="byObject"/></p:transition></mc:Choice>'
++'<mc:Fallback><p:transition xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" spd="slow"><p:fade/></p:transition></mc:Fallback>'
++'</mc:AlternateContent>';
+async function withMorphTransitions(blob){
+  const Z=window.JSZip;
+  if(!Z) return blob;
+  const zip=await Z.loadAsync(blob);
+  const names=Object.keys(zip.files).filter(n=>/^ppt\/slides\/slide\d+\.xml$/.test(n));
+  let patched=0;
+  for(const n of names){
+    if(/\/slide1\.xml$/.test(n)) continue;   // a transition plays on the way INTO a slide
+    const xml=await zip.file(n).async("string");
+    if(xml.indexOf("p159:morph")>=0) continue;
+    if(xml.indexOf("</p:clrMapOvr>")<0) continue;  // keep the file schema-valid rather than guess
+    zip.file(n, xml.replace("</p:clrMapOvr>", "</p:clrMapOvr>"+MORPH_TRANSITION));
+    patched++;
+  }
+  if(!patched) return blob;
+  return await zip.generateAsync({type:"blob"});
+}
 $("pptxBtn").onclick=async ()=>{
   const st=$("editStatus"); $("pptxBtn").disabled=true; st.textContent="Building PPTX…";
   try{
@@ -547,20 +733,22 @@ $("pptxBtn").onclick=async ()=>{
     p.layout="W169";
     for(const s of cur.slides){
       const slide=p.addSlide();
-      slide.addImage({data: await slidePNG(s, false), x:0, y:0, w:13.33, h:7.5});
+      slide.addImage({data: await slidePNG(s, false), x:0, y:0, w:13.33, h:7.5, objectName:"!!bg"});
       slide.addText(s.heading, {x:0.3, y:5.4, w:9.5, h:0.9, fontSize:30, bold:true, color:"FFFFFF",
-        align: store.lang==="ar"?"right":"left", rtlMode: store.lang==="ar"});
+        align: store.lang==="ar"?"right":"left", rtlMode: store.lang==="ar", objectName:"!!head"});
       slide.addText(s.subtext, {x:0.3, y:6.25, w:9.5, h:0.7, fontSize:15, color:"F3EFFF",
-        align: store.lang==="ar"?"right":"left", rtlMode: store.lang==="ar"});
+        align: store.lang==="ar"?"right":"left", rtlMode: store.lang==="ar", objectName:"!!sub"});
     }
-    await p.writeFile({fileName:(cur.title||"deck").replace(/[^\w -]+/g,"")+".pptx"});
+    const fname=(cur.title||"deck").replace(/[^\w -]+/g,"")+".pptx";
+    const blob=await withMorphTransitions(await p.write({outputType:"blob"}));
+    download(fname, URL.createObjectURL(blob));
     st.textContent="";
   }catch(e){ st.textContent="PPTX failed ("+e.message+")."; }
   $("pptxBtn").disabled=false;
 };
 
 /* ---------- init ---------- */
-refreshKeyNote(); renderDecks();
+refreshKeyNote(); refreshMorphBtn(); renderDecks();
 </script>
 </body>
 </html>
