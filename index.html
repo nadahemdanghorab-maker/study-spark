@@ -52,8 +52,10 @@
                  border-right:12px solid var(--purple);}
   .bubble:after{content:''; position:absolute; left:-9px; top:36.5px; border:6px solid transparent;
                 border-right:9px solid #fff;}
-  .qopt{display:block; width:100%; text-align:left; margin-top:8px; padding:12px 14px; border-radius:12px;
+  .qopt{display:flex; align-items:center; gap:10px; width:100%; text-align:left; margin-top:8px; padding:12px 14px; border-radius:12px;
         border:2px solid #e5dcf5; background:#fbf9ff; cursor:pointer; font-size:14.5px;}
+  .qopt .letter{flex:0 0 26px; height:26px; border-radius:8px; background:#efe7fd; color:var(--purple);
+                display:flex; align-items:center; justify-content:center; font-weight:800; font-size:13px;}
   .qopt:hover{border-color:var(--purple);}
   .qopt.correct{background:#e3f9f1; border-color:var(--mint);}
   .qopt.wrong{background:#ffecec; border-color:var(--red);}
@@ -588,7 +590,9 @@ function buildQuiz(s){
   const answered={v:false};
   q.options.forEach((opt,oi)=>{
     const b=document.createElement("button");
-    b.className="qopt"; b.textContent=opt;
+    b.className="qopt";
+    b.innerHTML=`<span class="letter">${'ABCD'[oi]||oi+1}</span><span></span>`;
+    b.querySelector('span:last-child').textContent=opt;
     b.onclick=()=>{
       if(answered.v) return; answered.v=true;
       const right = oi===q.correctIndex;
