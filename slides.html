@@ -108,6 +108,11 @@
           <option value="4">4 slides</option>
           <option value="6" selected>6 slides</option>
           <option value="8">8 slides</option>
+          <option value="12">12 slides</option>
+          <option value="20">20 slides</option>
+          <option value="30">30 slides</option>
+          <option value="40">40 slides</option>
+          <option value="50">50 slides</option>
         </select>
         <select id="modePick" title="Visual style">
           <option value="art">🎨 Art (instant)</option>
@@ -208,7 +213,7 @@ const SCHEMA = { type:"OBJECT", properties:{
     required:["heading","subtext","svg","photoPrompt"]}}
 }, required:["title","slides"]};
 
-async function geminiJSON(prompt){
+async function geminiJSON(prompt, sys, schema){
   const key=store.key;
   if(!key) throw new Error("NO_KEY");
   let lastErr=null;
@@ -218,16 +223,16 @@ async function geminiJSON(prompt){
         method:"POST",
         headers:{ "Content-Type":"application/json", "x-goog-api-key":key },
         body:JSON.stringify({
-          systemInstruction:{parts:[{text:SYS}]},
+          systemInstruction:{parts:[{text:sys||SYS}]},
           contents:[{parts:[{text:prompt}]}],
-          generationConfig:{ responseMimeType:"application/json", responseSchema:SCHEMA }
+          generationConfig:{ responseMimeType:"application/json", responseSchema:schema||SCHEMA }
         })
       });
       if(!res.ok){ lastErr=new Error(model+" HTTP "+res.status); continue; }
       const data=await res.json();
       const raw=data.candidates?.[0]?.content?.parts?.[0]?.text;
       const deck=JSON.parse(raw);
-      if(!deck.slides?.length) throw new Error("empty deck");
+      if(!schema && !deck.slides?.length) throw new Error("empty deck");
       return deck;
     }catch(e){ lastErr=e; }
   }
@@ -574,10 +579,34 @@ $("makeBtn").onclick=async ()=>{
   st.textContent="Designing your deck… this takes about 30-60 seconds.";
   try{
     const lang = store.lang==="ar" ? "Arabic (simple, clear)" : "English";
-    const deck=await geminiJSON(`Topic: ${topic}\nDeck language: ${lang}.\nNumber of slides: ${$("countPick").value}.`);
+    const n=parseInt($("countPick").value,10);
+    let deck;
+    if(n<=8){
+      deck=await geminiJSON(`Topic: ${topic}\nDeck language: ${lang}.\nNumber of slides: ${n}.`);
+    }else{
+      /* big decks: one outline call, then batches of 5 slides (a single reply can't hold 30+ SVGs) */
+      st.textContent="Planning "+n+" slides…";
+      const OSCH={type:"OBJECT",properties:{title:{type:"STRING"},slides:{type:"ARRAY",items:{type:"STRING"}}},required:["title","slides"]};
+      const ol=await geminiJSON(`Topic: ${topic}\nDeck language: ${lang}.\nPlan a presentation of exactly ${n} slides. Return {"title": deck title, "slides": [one short line per slide: its heading and the single idea it covers]}. Strong opening, logical flow, memorable closing.`,
+        "You plan university presentations. Return strict JSON only.", OSCH);
+      let outline=(ol.slides||[]).slice(0,n);
+      while(outline.length<n) outline.push("Additional key point on "+topic);
+      deck={title:ol.title||topic, slides:[]};
+      const B=5, all=outline.map((l,i)=>(i+1)+". "+l).join("\n");
+      for(let a=0;a<n;a+=B){
+        const b=Math.min(n,a+B);
+        st.textContent="Designing slides "+(a+1)+"-"+b+" of "+n+"… (takes a few minutes)";
+        let part=null;
+        for(let t=0;t<3 && !part;t++){
+          try{ part=await geminiJSON(`Topic: ${topic}\nDeck language: ${lang}.\nDeck title: ${deck.title}\nFull outline (${n} slides):\n${all}\n\nWrite ONLY slides ${a+1} to ${b} of this outline, in order, exactly ${b-a} slides. Keep the same visual style across the deck.`); }
+          catch(e){ if(t===2) throw e; await new Promise(r=>setTimeout(r,4000)); }
+        }
+        deck.slides.push(...part.slides.slice(0,b-a));
+      }
+    }
     deck.ts=Date.now();
     deck.mode=$("modePick").value;
-    const ls=store.decks; ls.push(deck); store.decks=ls;
+    try{ const ls=store.decks; ls.push(deck); store.decks=ls; }catch(e){ st.textContent="Deck is too big to save in this browser; export it before leaving."; }
     st.textContent="";
     renderDecks();
     openDeck(deck);
