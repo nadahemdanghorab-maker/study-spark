@@ -120,8 +120,11 @@
         </select>
         <button class="btn btn-pink" id="makeBtn">✨ Make my deck</button>
         <button class="btn btn-ghost" id="demoBtn">🎬 Demo deck (no key)</button>
+        <button class="btn btn-purple" id="importBtn">📂 Import .pptx</button>
+        <input type="file" id="pptxFile" accept=".pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation" class="hidden">
       </div>
       <div class="status" id="homeStatus"></div>
+      <p class="muted" style="margin-top:8px;">📂 Already have a PowerPoint? <b>Import .pptx</b> turns it into Slide Spark slides you can edit and re-export. Free and private: the file is read inside your browser only, no key needed.</p>
       <p class="muted hidden" id="photoNote" style="margin-top:8px;">📷 Realistic mode uses free anonymous AI photos from <b>Pollinations</b>: your slide prompts go to them, images carry a small logo, and each photo takes ~45 seconds. AI photos can be medically inaccurate — check them before using them in coursework. Slides show art first and photos fade in as they arrive.</p>
       <p class="muted" id="keyNote" style="margin-top:10px;"></p>
     </div>
@@ -774,6 +777,159 @@ $("pptxBtn").onclick=async ()=>{
     st.textContent="";
   }catch(e){ st.textContent="PPTX failed ("+e.message+")."; }
   $("pptxBtn").disabled=false;
+};
+
+/* ---------- import .pptx ---------- */
+const NS_P="http://schemas.openxmlformats.org/presentationml/2006/main";
+const NS_A="http://schemas.openxmlformats.org/drawingml/2006/main";
+const NS_R="http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+function parseXml(str){ return new DOMParser().parseFromString(str,"application/xml"); }
+function relsMap(doc){
+  const m={};
+  const rels=doc.getElementsByTagNameNS("*","Relationship");
+  for(let i=0;i<rels.length;i++) m[rels[i].getAttribute("Id")]={target:rels[i].getAttribute("Target"), type:rels[i].getAttribute("Type")||""};
+  return m;
+}
+function paraText(p){
+  let out="";
+  const walk=n=>{
+    if(n.nodeType===3){ out+=n.nodeValue; return; }
+    if(n.nodeType!==1) return;
+    if(n.localName==="br"){ out+=" "; return; }
+    if(n.localName==="t"){ out+=n.textContent; return; }
+    for(let i=0;i<n.childNodes.length;i++) walk(n.childNodes[i]);
+  };
+  for(let i=0;i<p.childNodes.length;i++) walk(p.childNodes[i]);
+  return out.replace(/\s+/g," ").trim();
+}
+function one(el,ns,local){ const l=el.getElementsByTagNameNS(ns,local); return l.length?l[0]:null; }
+function slideOrderPaths(presDoc,presRels){
+  const out=[];
+  const ids=presDoc.getElementsByTagNameNS(NS_P,"sldId");
+  for(let i=0;i<ids.length;i++){
+    const rid=ids[i].getAttributeNS(NS_R,"id")||ids[i].getAttribute("r:id");
+    const rel=presRels[rid];
+    if(!rel||!/slide\d+\.xml$/.test(rel.target)) continue;
+    let t=rel.target.replace(/^\//,"");
+    if(!t.startsWith("ppt/")) t="ppt/"+t;
+    out.push(t);
+  }
+  return out;
+}
+async function parseSlideXml(zip,slidePath){
+  const doc=parseXml(await zip.file(slidePath).async("string"));
+  let rels={};
+  const relsPath=slidePath.replace(/([^/]+)$/,"_rels/$1.rels");
+  if(zip.file(relsPath)) rels=relsMap(parseXml(await zip.file(relsPath).async("string")));
+  const SKIP_PH={ftr:1,sldNum:1,dt:1};
+  let title=null, bullets=[];
+  const sps=doc.getElementsByTagNameNS(NS_P,"sp");
+  for(let i=0;i<sps.length;i++){
+    const sp=sps[i];
+    const ph=one(sp,NS_P,"ph");
+    const phType=(ph&&ph.getAttribute("type"))||"body";
+    if(SKIP_PH[phType]) continue;
+    const paras=[];
+    const pEls=sp.getElementsByTagNameNS(NS_A,"p");
+    for(let j=0;j<pEls.length;j++){ const t=paraText(pEls[j]); if(t) paras.push(t); }
+    if(!paras.length) continue;
+    if((phType==="title"||phType==="ctrTitle")&&title===null) title=paras.join(" ");
+    else bullets.push(...paras);
+  }
+  if(title===null&&bullets.length) title=bullets.shift();
+  /* main picture: the <p:pic> with the largest displayed area, resolved through this slide's rels */
+  let pic=null,picArea=0;
+  const pics=doc.getElementsByTagNameNS(NS_P,"pic");
+  for(let i=0;i<pics.length;i++){
+    const blip=one(pics[i],NS_A,"blip");
+    if(!blip) continue;
+    const rid=blip.getAttributeNS(NS_R,"embed")||blip.getAttribute("r:embed");
+    const rel=rid&&rels[rid];
+    if(!rel||!rel.target) continue;
+    let t=rel.target.replace(/^\//,"").replace(/^\.\.\//,"ppt/");
+    if(!t.startsWith("ppt/")) t="ppt/slides/"+t;
+    if(!zip.file(t)) continue;
+    const ext=one(pics[i],NS_A,"ext");
+    const area=ext?(parseInt(ext.getAttribute("cx")||"0",10)*parseInt(ext.getAttribute("cy")||"0",10)):1;
+    if(area>=picArea){ picArea=area; pic={path:t}; }
+  }
+  let imageData=null;
+  if(pic){
+    const extn=(pic.path.split(".").pop()||"").toLowerCase();
+    const mime={png:"image/png",jpg:"image/jpeg",jpeg:"image/jpeg",gif:"image/gif",webp:"image/webp",bmp:"image/bmp",svg:"image/svg+xml"}[extn];
+    if(mime) imageData="data:"+mime+";base64,"+await zip.file(pic.path).async("base64");
+  }
+  return {title, bullets, imageData};
+}
+async function parsePptxZip(zip){
+  const presRels=relsMap(parseXml(await zip.file("ppt/_rels/presentation.xml.rels").async("string")));
+  const paths=slideOrderPaths(parseXml(await zip.file("ppt/presentation.xml").async("string")),presRels);
+  const slides=[];
+  for(const p of paths) slides.push(await parseSlideXml(zip,p));
+  let deckTitle=null;
+  if(zip.file("docProps/core.xml")){
+    const core=parseXml(await zip.file("docProps/core.xml").async("string"));
+    const t=core.getElementsByTagNameNS("*","title");
+    if(t.length&&t[0].textContent.trim()) deckTitle=t[0].textContent.trim();
+  }
+  return {deckTitle, slides};
+}
+const IMPORT_PALS=[["#8e6bf0","#ff6b9d"],["#2c6fd6","#37c9a0"],["#ffb020","#ff6b9d"],["#6a4fd8","#2cc5d2"],["#e2543e","#f0a35e"],["#3f7d6b","#7ec98f"]];
+function importBg(i){
+  const p=IMPORT_PALS[i%IMPORT_PALS.length];
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${p[0]}"/><stop offset="1" stop-color="${p[1]}"/></linearGradient></defs><rect width="1280" height="720" fill="url(#g)"/><circle cx="1050" cy="170" r="190" fill="#ffffff" opacity=".14"/><circle cx="1050" cy="170" r="110" fill="#ffffff" opacity=".12"/><circle cx="180" cy="120" r="60" fill="#ffffff" opacity=".10"/><path d="M0 720 L0 560 Q320 480 640 560 T1280 560 L1280 720 Z" fill="#1c1230" opacity=".30"/></svg>`;
+}
+function shrinkImage(dataUrl){
+  return new Promise((res,rej)=>{
+    const img=new Image();
+    img.onload=()=>{
+      const MAX=1280;
+      const k=Math.min(1, MAX/Math.max(img.width,img.height));
+      if(k>=1 && dataUrl.length<900000){ res(dataUrl); return; }
+      const c=document.createElement("canvas");
+      c.width=Math.round(img.width*k); c.height=Math.round(img.height*k);
+      c.getContext("2d").drawImage(img,0,0,c.width,c.height);
+      res(c.toDataURL("image/jpeg",.85));
+    };
+    img.onerror=()=>rej(new Error("image decode failed"));
+    img.src=dataUrl;
+  });
+}
+$("importBtn").onclick=()=>$("pptxFile").click();
+$("pptxFile").onchange=async e=>{
+  const f=e.target.files[0]; e.target.value="";
+  if(!f) return;
+  const st=$("homeStatus");
+  st.textContent="Reading your PowerPoint…";
+  try{
+    if(!window.JSZip) throw new Error("zip library not loaded");
+    const zip=await window.JSZip.loadAsync(f);
+    const parsed=await parsePptxZip(zip);
+    if(!parsed.slides.length){ st.textContent="No slides found in that file."; return; }
+    const slides=[];
+    for(let i=0;i<parsed.slides.length;i++){
+      const s=parsed.slides[i];
+      st.textContent="Importing slide "+(i+1)+" of "+parsed.slides.length+"…";
+      const heading=(s.title||("Slide "+(i+1))).slice(0,110);
+      let subtext=s.bullets.join("  •  ");
+      if(subtext.length>700) subtext=subtext.slice(0,700).replace(/\s+\S*$/,"")+"…";
+      const slide={heading, subtext, photoPrompt:""};
+      if(s.imageData){
+        try{ slide.photo=await shrinkImage(s.imageData); }
+        catch(err){ slide.svg=importBg(i); }
+      }else slide.svg=importBg(i);
+      slides.push(slide);
+    }
+    const deck={title:(parsed.deckTitle||f.name.replace(/\.pptx$/i,"")||"Imported deck").slice(0,80),
+                slides, ts:Date.now(), mode:"import"};
+    try{ const ls=store.decks; ls.push(deck); store.decks=ls; }
+    catch(err){ st.textContent="Deck is too big to save in this browser; export it before leaving."; }
+    renderDecks();
+    if(st.textContent.startsWith("Importing")||st.textContent.startsWith("Reading")) st.textContent="";
+    openDeck(deck);
+  }catch(err){
+    st.textContent="Could not read that file ("+err.message+"). Is it a real .pptx?";
+  }
 };
 
 /* ---------- init ---------- */
