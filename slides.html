@@ -115,8 +115,9 @@
           <option value="50">50 slides</option>
         </select>
         <select id="modePick" title="Visual style">
-          <option value="art">🎨 Art (instant)</option>
-          <option value="photo">📷 Realistic photos (slow)</option>
+          <option value="real" selected>📷 Real photographs (free, fast)</option>
+          <option value="art">🎨 Art illustrations</option>
+          <option value="photo">🤖 AI-made photos (slow, fallback)</option>
         </select>
         <button class="btn btn-pink" id="makeBtn">✨ Make my deck</button>
         <button class="btn btn-ghost" id="demoBtn">🎬 Demo deck (no key)</button>
@@ -125,6 +126,7 @@
       </div>
       <div class="status" id="homeStatus"></div>
       <p class="muted" style="margin-top:8px;">📂 Already have a PowerPoint? <b>Import .pptx</b> turns it into Slide Spark slides you can edit and re-export. Free and private: the file is read inside your browser only, no key needed.</p>
+      <p class="muted" id="realNote" style="margin-top:8px;">📷 Real photographs come from Wikimedia Commons and Openverse (openly licensed), picked from each slide's topic. The photographer credit is shown on the slide. Only short search words leave your browser.</p>
       <p class="muted hidden" id="photoNote" style="margin-top:8px;">📷 Realistic mode uses free anonymous AI photos from <b>Pollinations</b>: your slide prompts go to them, images carry a small logo, and each photo takes ~45 seconds. AI photos can be medically inaccurate — check them before using them in coursework. Slides show art first and photos fade in as they arrive.</p>
       <p class="muted" id="keyNote" style="margin-top:10px;"></p>
     </div>
@@ -293,8 +295,9 @@ function visualHost(s){
     d.appendChild(img);
     return d;
   }
-  return svgHost(s.svg);
+  return svgHost(s.svg||PLACEHOLDER_SVG);
 }
+const PLACEHOLDER_SVG='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720"><defs><linearGradient id="ph" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3b4a6b"/><stop offset="1" stop-color="#8e6bf0"/></linearGradient></defs><rect width="1280" height="720" fill="url(#ph)"/></svg>';
 /* ---------- realistic photos: free anonymous Pollinations, >=45s apart per IP ---------- */
 function photoUrl(p){ return "https://image.pollinations.ai/prompt/"+encodeURIComponent(p)+"?width=768&height=432"; }
 async function fetchPhoto(p){
@@ -336,6 +339,126 @@ async function fillPhotos(deck){
   if(j>=0){ ls[j]=deck; store.decks=ls; }
   if(cur===deck && run===photoRun) setTimeout(()=>{ const st=$("editStatus"); if(st.textContent.startsWith("Realistic photos")) st.textContent=""; },3000);
 }
+
+/* ---------- REAL photographs: Wikimedia Commons + Openverse, no key ---------- */
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+function stripHtml(s){ const d=document.createElement("div"); d.innerHTML=String(s||""); return (d.textContent||"").replace(/\s+/g," ").trim(); }
+async function toJpegDataUrl(url){
+  const res=await fetch(url); if(!res.ok) throw new Error("img HTTP "+res.status);
+  const blob=await res.blob();
+  const bmpUrl=URL.createObjectURL(blob);
+  try{
+    const img=await new Promise((ok,no)=>{ const i=new Image(); i.onload=()=>ok(i); i.onerror=()=>no(new Error("decode")); i.src=bmpUrl; });
+    if(img.width<500||img.height<300) throw new Error("too small");
+    const W=1024,H=576, c=document.createElement("canvas"); c.width=W; c.height=H;
+    const ctx=c.getContext("2d"); const sc=Math.max(W/img.width,H/img.height), w=img.width*sc, h=img.height*sc;
+    ctx.drawImage(img,(W-w)/2,(H-h)/2,w,h);
+    return c.toDataURL("image/jpeg",0.78);
+  } finally { URL.revokeObjectURL(bmpUrl); }
+}
+async function commonsCandidates(q){
+  const u="https://commons.wikimedia.org/w/api.php?action=query&format=json&origin=*&generator=search&gsrnamespace=6&gsrlimit=12&prop=imageinfo&iiprop=url|size|mime|extmetadata&iiurlwidth=1280&gsrsearch="+encodeURIComponent(q+" filetype:bitmap");
+  const r=await fetch(u); if(!r.ok) return [];
+  const j=await r.json(); const pages=Object.values(j.query?.pages||{}).sort((a,b)=>a.index-b.index);
+  const out=[];
+  for(const pg of pages){
+    const ii=pg.imageinfo?.[0]; if(!ii) continue;
+    if(!/jpeg/.test(ii.mime||"")) continue;
+    if(ii.width<1000||ii.height<600) continue;
+    if(ii.width/ii.height<1.15) continue; // landscape only: fits a slide
+    const m=ii.extmetadata||{};
+    const who=stripHtml(m.Artist?.value)||"Wikimedia Commons";
+    const lic=stripHtml(m.LicenseShortName?.value)||"open license";
+    out.push({text:pg.title.replace(/^File:/,"").replace(/[_.]/g," "),id:"c:"+pg.title, src:ii.thumburl||ii.url, credit:who.slice(0,60)+" · "+lic+" · Wikimedia Commons", page:ii.descriptionurl});
+  }
+  return out;
+}
+async function openverseCandidates(q){
+  const u="https://api.openverse.org/v1/images/?page_size=12&license_type=commercial,modification&aspect_ratio=wide&category=photograph&q="+encodeURIComponent(q);
+  const r=await fetch(u); if(!r.ok) return [];
+  const j=await r.json();
+  return (j.results||[]).filter(x=>x.thumbnail).map(x=>({text:(x.title||"")+" "+(x.tags||[]).map(t=>t.name).join(" "),id:"o:"+x.id, src:x.thumbnail,
+    credit:(x.creator||"Unknown")+" · "+String(x.license||"").toUpperCase()+(x.license_version?" "+x.license_version:"")+" · "+(x.source||x.provider||"Openverse"), page:x.foreign_landing_url}));
+}
+const STOP=new Set(["the","and","with","for","from","photo","image","real","view","human"]);
+function qTokens(q){ return String(q||"").toLowerCase().split(/[^a-z0-9]+/).filter(w=>w.length>=3&&!STOP.has(w)); }
+function relScore(c,toks){ const t=" "+String(c.text||"").toLowerCase()+" "; let n=0; toks.forEach(w=>{ if(t.includes(w.length>5?w.slice(0,w.length-1):w)) n++; }); return n; }
+async function findPhoto(queries, used){
+  for(const q of queries.filter(Boolean)){
+    const toks=qTokens(q); if(!toks.length) continue;
+    const need=Math.max(1,Math.ceil(toks.length/2));
+    let all=[];
+    for(const fn of [commonsCandidates, openverseCandidates]){ try{ all.push(...(await fn(q))); }catch(e){} }
+    all.forEach((c,i)=>{ c.score=relScore(c,toks); c.ord=i; });
+    all=all.filter(c=>c.score>=need && !used.has(c.id)).sort((a,b)=>b.score-a.score||a.ord-b.ord);
+    for(const c of all.slice(0,5)){
+      try{ const data=await toJpegDataUrl(c.src); used.add(c.id); return {photo:data, credit:c.credit}; }catch(e){}
+    }
+  }
+  return null;
+}
+let realRun=0;
+async function fillRealPhotos(deck){
+  const run=++realRun;
+  const used=new Set(deck.slides.map(s=>s.photoId).filter(Boolean));
+  const todo=deck.slides.map((s,i)=>i).filter(i=>!deck.slides[i].photo);
+  if(!todo.length) return;
+  let done=0, miss=0, next=0;
+  const st=$("editStatus");
+  const worker=async()=>{
+    while(next<todo.length){
+      const i=todo[next++]; const s=deck.slides[i];
+      if(run!==realRun) return;
+      const qs=[s.query, s.query2, (deck.topic||deck.title)+" "+(s.query||"").split(" ")[0], deck.topic||deck.title];
+      let got=null;
+      for(let a=0;a<2&&!got;a++){ got=await findPhoto(qs,used); if(!got) await sleep(800); }
+      done++;
+      if(got){ s.photo=got.photo; s.credit=got.credit; } else miss++;
+      if(run!==realRun) return;
+      if(cur===deck){ if(idx===i) renderSlide(); renderThumbs(); }
+      st.textContent=`Real photos: ${done}/${todo.length} found`+(miss?` (${miss} without a match)`:"");
+    }
+  };
+  await Promise.all([worker(),worker(),worker()]);
+  if(run!==realRun) return;
+  try{ const ls=store.decks; const j=ls.findIndex(d=>d.ts===deck.ts && d.title===deck.title); if(j>=0){ ls[j]=deck; store.decks=ls; } }
+  catch(e){ st.textContent="Photos ready, but this deck is too big to save in this browser. Export it before leaving."; return; }
+  st.textContent=miss?`Real photos: ${todo.length-miss}/${todo.length} found. ${miss} slide(s) had no good match: use the edit box to reword them.`:"Real photos: all "+todo.length+" ready ✔";
+  deck.photoMiss=miss;
+}
+
+/* ---------- reliable slide count: outline first, small batches, verify, retry ---------- */
+async function planRealDeck(topic, lang, n, st){
+  const SL={type:"OBJECT",properties:{heading:{type:"STRING"},subtext:{type:"STRING"},query:{type:"STRING"},query2:{type:"STRING"}},required:["heading","subtext","query","query2"]};
+  const BSCH={type:"OBJECT",properties:{slides:{type:"ARRAY",items:SL}},required:["slides"]};
+  const OSCH={type:"OBJECT",properties:{title:{type:"STRING"},slides:{type:"ARRAY",items:{type:"STRING"}}},required:["title","slides"]};
+  st.textContent="Planning "+n+" slides…";
+  let ol=null;
+  for(let t=0;t<3&&!ol;t++){
+    try{ const r=await geminiJSON(`Topic: ${topic}\nDeck language: ${lang}.\nPlan a presentation of exactly ${n} slides. Return {"title": deck title, "slides": [exactly ${n} strings, one per slide: its heading and the single idea it covers]}. Strong opening, logical flow, memorable closing.`,
+      "You plan university presentations. Return strict JSON only.", OSCH);
+      if((r.slides||[]).length>=Math.max(1,Math.floor(n*0.6))) ol=r; else throw new Error("short outline");
+    }catch(e){ if(t===2) throw e; await sleep(3000); }
+  }
+  const outline=ol.slides.slice(0,n); while(outline.length<n) outline.push("Further key point about "+topic);
+  const all=outline.map((l,i)=>(i+1)+". "+l).join("\n");
+  const slides=[]; const B=6;
+  for(let a=0;a<n;a+=B){
+    const b=Math.min(n,a+B), need=b-a;
+    st.textContent=`Writing slides ${a+1}-${b} of ${n}…`;
+    let part=null;
+    for(let t=0;t<4&&!part;t++){
+      try{
+        const r=await geminiJSON(`Topic: ${topic}\nDeck language: ${lang}.\nDeck title: ${ol.title}\nFull outline (${n} slides):\n${all}\n\nWrite ONLY slides ${a+1} to ${b}, in order, exactly ${need} slide objects. For each: heading (max 8 words, in the deck language), subtext (one short clear sentence, in the deck language), query (3-5 ENGLISH words to search a photo library for a real photograph of this slide's exact subject, e.g. "human knee joint anatomy"), query2 (a broader 2-3 English-word fallback, e.g. "knee anatomy").`,
+          "You write concise university slide content. Return strict JSON only.", BSCH);
+        if((r.slides||[]).length>=need) part=r.slides.slice(0,need); else throw new Error("batch returned "+(r.slides||[]).length+" of "+need);
+      }catch(e){ if(t===3) throw new Error("slides "+(a+1)+"-"+b+" failed: "+e.message); st.textContent=`Retrying slides ${a+1}-${b} of ${n}…`; await sleep(3500); }
+    }
+    part.forEach(s=>slides.push({heading:s.heading,subtext:s.subtext,query:s.query,query2:s.query2,svg:"",photoPrompt:s.query}));
+  }
+  if(slides.length!==n) throw new Error("got "+slides.length+" of "+n+" slides");
+  return {title:ol.title||topic, topic, slides};
+}
 function rasterize(svgStr, w, h){
   return new Promise((resolve,reject)=>{
     let s=sanitizeSvg(svgStr);
@@ -375,7 +498,7 @@ function enlarge(){
   if(s.photo){
     const img=document.createElement("img"); img.src=s.photo; lb.appendChild(img);
   }else{
-    const d=document.createElement("div"); d.className="lbx-svg"; d.innerHTML=sanitizeSvg(s.svg); lb.appendChild(d);
+    const d=document.createElement("div"); d.className="lbx-svg"; d.innerHTML=sanitizeSvg(s.svg||PLACEHOLDER_SVG); lb.appendChild(d);
   }
   lb.onclick=()=>lb.remove();
   document.body.appendChild(lb);
@@ -393,6 +516,9 @@ function buildSlideLayer(s){
   const p=document.createElement("p"); p.textContent=s.subtext;
   ov.appendChild(h); ov.appendChild(p);
   layer.appendChild(ov);
+  if(s.credit){ const c=document.createElement("div"); c.textContent="📷 "+s.credit;
+    c.style.cssText="position:absolute;right:8px;bottom:6px;font-size:10px;color:rgba(255,255,255,.85);background:rgba(0,0,0,.35);padding:2px 6px;border-radius:6px;max-width:45%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none;";
+    layer.appendChild(c); }
   return layer;
 }
 function syncSlideChrome(){
@@ -546,6 +672,7 @@ function openDeck(deck){
   renderThumbs(); renderSlide();
   show("editor");
   if(deck.mode==="photo") fillPhotos(deck);
+  if(deck.mode==="real") fillRealPhotos(deck);
 }
 $("stage").onclick=()=>enlarge();
 
@@ -572,20 +699,26 @@ function renderDecks(){
 
 $("langPick").value=store.lang;
 $("langPick").onchange=()=>{ store.lang=$("langPick").value; };
-$("modePick").onchange=()=>{ $("photoNote").classList.toggle("hidden", $("modePick").value!=="photo"); };
+$("modePick").onchange=()=>{ $("photoNote").classList.toggle("hidden", $("modePick").value!=="photo"); $("realNote").classList.toggle("hidden", $("modePick").value!=="real"); };
 $("makeBtn").onclick=async ()=>{
   const topic=$("topic").value.trim();
   const st=$("homeStatus");
   if(!topic){ st.textContent="Type a topic first."; return; }
   if(!store.key){ st.textContent="Add your free Gemini key first (⚙ Key top right), or try the demo deck."; return; }
   $("makeBtn").disabled=true;
-  st.textContent="Designing your deck… this takes about 30-60 seconds.";
+  st.textContent="Starting… "+($("modePick").value==="real"?"":"(art decks take longer)");
   try{
     const lang = store.lang==="ar" ? "Arabic (simple, clear)" : "English";
     const n=parseInt($("countPick").value,10);
     let deck;
-    if(n<=8){
-      deck=await geminiJSON(`Topic: ${topic}\nDeck language: ${lang}.\nNumber of slides: ${n}.`);
+    if($("modePick").value==="real"){
+      deck=await planRealDeck(topic, lang, n, st);
+    }else if(n<=8){
+      for(let t=0;t<3;t++){
+        deck=await geminiJSON(`Topic: ${topic}\nDeck language: ${lang}.\nNumber of slides: ${n}. Return exactly ${n} slides.`);
+        if(deck.slides.length>=n){ deck.slides=deck.slides.slice(0,n); break; }
+        if(t===2) throw new Error("model returned "+deck.slides.length+" of "+n+" slides");
+      }
     }else{
       /* big decks: one outline call, then batches of 5 slides (a single reply can't hold 30+ SVGs) */
       st.textContent="Planning "+n+" slides…";
@@ -600,9 +733,10 @@ $("makeBtn").onclick=async ()=>{
         const b=Math.min(n,a+B);
         st.textContent="Designing slides "+(a+1)+"-"+b+" of "+n+"… (takes a few minutes)";
         let part=null;
-        for(let t=0;t<3 && !part;t++){
-          try{ part=await geminiJSON(`Topic: ${topic}\nDeck language: ${lang}.\nDeck title: ${deck.title}\nFull outline (${n} slides):\n${all}\n\nWrite ONLY slides ${a+1} to ${b} of this outline, in order, exactly ${b-a} slides. Keep the same visual style across the deck.`); }
-          catch(e){ if(t===2) throw e; await new Promise(r=>setTimeout(r,4000)); }
+        for(let t=0;t<4 && !part;t++){
+          try{ const r=await geminiJSON(`Topic: ${topic}\nDeck language: ${lang}.\nDeck title: ${deck.title}\nFull outline (${n} slides):\n${all}\n\nWrite ONLY slides ${a+1} to ${b} of this outline, in order, exactly ${b-a} slides. Keep the same visual style across the deck.`);
+            if(!r.slides||r.slides.length<b-a) throw new Error("batch returned "+(r.slides||[]).length+" of "+(b-a)); part=r; }
+          catch(e){ if(t===3) throw e; await new Promise(r=>setTimeout(r,4000)); }
         }
         deck.slides.push(...part.slides.slice(0,b-a));
       }
@@ -614,6 +748,7 @@ $("makeBtn").onclick=async ()=>{
     renderDecks();
     openDeck(deck);
     if(deck.mode==="photo") fillPhotos(deck);
+    if(deck.mode==="real") fillRealPhotos(deck);
   }catch(e){
     st.textContent = e.message==="NO_KEY"
       ? "Add your free Gemini key first (⚙ Key top right), or try the demo deck."
@@ -646,10 +781,15 @@ $("editBtn").onclick=async ()=>{
   st.textContent="Applying your edit…";
   try{
     const lang = store.lang==="ar" ? "Arabic" : "English";
+    const realMode=(cur.mode==="real");
+    const ESL={type:"OBJECT",properties:{heading:{type:"STRING"},subtext:{type:"STRING"},query:{type:"STRING"},query2:{type:"STRING"}},required:["heading","subtext","query","query2"]};
+    const ESCH={type:"OBJECT",properties:{title:{type:"STRING"},slides:{type:"ARRAY",items:ESL}},required:["title","slides"]};
     const updated=await geminiJSON(
-      `Here is an existing deck as JSON:\n${JSON.stringify({title:cur.title, slides:cur.slides}).slice(0,55000)}\n\nApply this edit and return the FULL updated deck (same JSON shape, keep every slide's svg complete): ${instr}\nKeep the deck language: ${lang}.`);
+      `Here is an existing deck as JSON:\n${JSON.stringify({title:cur.title, slides:cur.slides.map(({photo,credit,photoId,...r})=>r)}).slice(0,55000)}\n\nApply this edit and return the FULL updated deck (same JSON shape, keep every slide's svg complete): ${instr}\nKeep the deck language: ${lang}.`+(realMode?" Each slide has heading, subtext, query (3-5 English words for a real photo search), query2 (broader fallback). No svg.":""),
+      realMode?"You edit university slide decks. Return strict JSON only.":undefined, realMode?ESCH:undefined);
     updated.ts=cur.ts||Date.now();
-    updated.mode=cur.mode||"art";
+    updated.mode=cur.mode||"art"; updated.topic=cur.topic;
+    updated.slides.forEach((s,k)=>{ const o=cur.slides[k]; if(o&&o.photo&&o.heading===s.heading&&(o.query||"")===(s.query||o.query||"")){ s.photo=o.photo; s.credit=o.credit; if(!s.query) s.query=o.query; if(!s.query2) s.query2=o.query2; } });
     const ls=store.decks;
     const i=ls.findIndex(d=>d.ts===updated.ts && d.title===cur.title);
     if(i>=0){ ls[i]=updated; store.decks=ls; }
@@ -659,13 +799,14 @@ $("editBtn").onclick=async ()=>{
     $("editPrompt").value="";
     st.textContent="Done ✔";
     if(updated.mode==="photo") fillPhotos(updated);
+    if(updated.mode==="real") fillRealPhotos(updated);
     setTimeout(()=>{ if($("editStatus").textContent==="Done ✔") $("editStatus").textContent=""; }, 2500);
   }catch(e){ st.textContent="Edit hiccup ("+e.message+"). Try again."; }
   finally{ $("editBtn").disabled=false; }
 };
 
 /* ---------- export ---------- */
-function baseImage(s){
+function baseImage(s,jpeg){
   if(s.photo){
     return new Promise((res,rej)=>{
       const img=new Image();
@@ -675,16 +816,21 @@ function baseImage(s){
         const scale=Math.max(1280/img.width, 720/img.height);
         const w=img.width*scale, h=img.height*scale;
         ctx.drawImage(img,(1280-w)/2,(720-h)/2,w,h);
-        res(c.toDataURL("image/png"));
+        if(s.credit){ ctx.font="14px 'Segoe UI', system-ui, sans-serif"; ctx.direction="ltr"; ctx.textAlign="right";
+          const t="Photo: "+String(s.credit).slice(0,110); const tw=ctx.measureText(t).width;
+          ctx.fillStyle="rgba(0,0,0,.45)"; ctx.fillRect(1270-tw-10,692-16,tw+14,24);
+          ctx.fillStyle="#fff"; ctx.fillText(t,1270,693); }
+        res(jpeg?c.toDataURL("image/jpeg",0.9):c.toDataURL("image/png"));
       };
       img.onerror=()=>rej(new Error("photo load failed"));
       img.src=s.photo;
     });
   }
-  return rasterize(s.svg, 1280, 720);
+  return rasterize(s.svg||PLACEHOLDER_SVG, 1280, 720);
 }
-function slidePNG(s, withText){
-  return baseImage(s).then(url=>{
+function slidePNG(s, withText, jpeg){
+  const asJpeg=!!(jpeg&&s.photo);
+  return baseImage(s,asJpeg).then(url=>{
     if(!withText) return url;
     return new Promise(res=>{
       const img=new Image();
@@ -703,7 +849,7 @@ function slidePNG(s, withText){
         const used=wrapText(ctx, s.heading, x, 590, 900, 52, rtl);
         ctx.font="400 24px 'Segoe UI', system-ui, sans-serif";
         wrapText(ctx, s.subtext, x, 590+used*52+6, 900, 32, rtl);
-        res(c.toDataURL("image/png"));
+        res(asJpeg?c.toDataURL("image/jpeg",0.9):c.toDataURL("image/png"));
       };
       img.src=url;
     });
@@ -723,7 +869,7 @@ $("pdfBtn").onclick=async ()=>{
     const pdf=new jspdf.jsPDF({orientation:"landscape", unit:"px", format:[1280,720]});
     for(let i=0;i<cur.slides.length;i++){
       if(i>0) pdf.addPage([1280,720],"landscape");
-      pdf.addImage(await slidePNG(cur.slides[i], true), "PNG", 0, 0, 1280, 720);
+      { const sp=cur.slides[i], u=await slidePNG(sp, true, true); pdf.addImage(u, sp.photo?"JPEG":"PNG", 0, 0, 1280, 720); }
     }
     pdf.save((cur.title||"deck").replace(/[^\w؀-ۿ -]+/g,"")+".pdf");
     st.textContent="";
@@ -765,7 +911,7 @@ $("pptxBtn").onclick=async ()=>{
     p.layout="W169";
     for(const s of cur.slides){
       const slide=p.addSlide();
-      slide.addImage({data: await slidePNG(s, false), x:0, y:0, w:13.33, h:7.5, objectName:"!!bg"});
+      slide.addImage({data: await slidePNG(s, false, true), x:0, y:0, w:13.33, h:7.5, objectName:"!!bg"});
       slide.addText(s.heading, {x:0.3, y:5.4, w:9.5, h:0.9, fontSize:30, bold:true, color:"FFFFFF",
         align: store.lang==="ar"?"right":"left", rtlMode: store.lang==="ar", objectName:"!!head"});
       slide.addText(s.subtext, {x:0.3, y:6.25, w:9.5, h:0.7, fontSize:15, color:"F3EFFF",
